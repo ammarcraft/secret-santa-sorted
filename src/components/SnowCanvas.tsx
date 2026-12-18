@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useThemeSettings } from "./ThemeProvider";
 import { THEME_PRESETS } from "@/lib/themes";
 
@@ -48,9 +49,11 @@ interface LedgeState {
   visible: boolean;
 }
 
-const MAX_LEDGE_HEIGHT = 14;
+const MAX_LEDGE_HEIGHT = 12;
 const BIN_SIZE_PX = 6;
 const MAX_POWDER_PARTICLES = 180;
+
+const emptySubscribe = () => () => {};
 
 export function triggerSnowburst() {
   if (typeof window !== "undefined") {
@@ -62,12 +65,18 @@ export function SnowCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { snowEnabled, themeId } = useThemeSettings();
   const themeRef = useRef(themeId);
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   useEffect(() => {
     themeRef.current = themeId;
   }, [themeId]);
 
   useEffect(() => {
+    if (!isClient) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -84,18 +93,17 @@ export function SnowCanvas() {
 
     const resizeCanvas = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = canvas.clientWidth || window.innerWidth;
-      height = canvas.clientHeight || window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      const rect = canvas.getBoundingClientRect();
+      width = rect.width || window.innerWidth;
+      height = rect.height || window.innerHeight;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resizeCanvas();
 
-    // --- Ledge Management (dirty-flag + scroll-window synced inside single rAF) ---
+    // --- Ledge Management (live getBoundingClientRect per frame for zero scroll drift) ---
     const ledges = new Map<HTMLElement, LedgeState>();
-    let dirtyRects = true;
-    let scrollActiveUntil = 0;
     let resizeObserver: ResizeObserver | null = null;
 
     const createInitialBins = (usableWidth: number): Float32Array => {
@@ -162,30 +170,28 @@ export function SnowCanvas() {
             inset,
             binWidth: usable / (bins.length - 1),
             bins,
-            visible: rect.width > 20 && rect.height > 8 && rect.bottom > -20 && rect.top < height + 30,
+            visible: rect.width > 20 && rect.height > 8 && rect.bottom >= -40 && rect.top <= height + 40,
           });
           resizeObserver?.observe(el);
         }
       }
-      dirtyRects = true;
     };
 
     const measureLedges = () => {
-      dirtyRects = false;
       for (const ledge of ledges.values()) {
-        const rect = ledge.el.getBoundingClientRect();
-        ledge.left = rect.left;
-        ledge.top = rect.top;
+        const r = ledge.el.getBoundingClientRect();
+        ledge.left = r.left;
+        ledge.top = r.top;
         ledge.visible =
-          rect.width > 20 &&
-          rect.height > 8 &&
-          rect.bottom > -20 &&
-          rect.top < height + 30;
+          r.width > 20 &&
+          r.height > 8 &&
+          r.bottom >= -40 &&
+          r.top <= height + 40;
 
-        if (Math.abs(rect.width - ledge.width) > 4 && rect.width > 24) {
+        if (Math.abs(r.width - ledge.width) > 4 && r.width > 24) {
           const prevWasTiny = ledge.width < 24;
-          ledge.width = rect.width;
-          const usable = Math.max(30, rect.width - ledge.inset * 2);
+          ledge.width = r.width;
+          const usable = Math.max(30, r.width - ledge.inset * 2);
           const nextCount = Math.max(12, Math.floor(usable / BIN_SIZE_PX));
           if (prevWasTiny) {
             ledge.bins = createInitialBins(usable);
@@ -199,7 +205,7 @@ export function SnowCanvas() {
 
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => {
-        dirtyRects = true;
+        measureLedges();
       });
     }
 
@@ -313,12 +319,12 @@ export function SnowCanvas() {
 
     const onResize = () => {
       resizeCanvas();
-      dirtyRects = true;
+      measureLedges();
     };
 
     const onScroll = () => {
-      dirtyRects = true;
-      scrollActiveUntil = performance.now() + 240;
+      // Ledges also re-measure directly in rAF; listener ensures instant sync on nested scrolls
+      measureLedges();
     };
 
     const onSnowburst = () => {
@@ -391,12 +397,12 @@ export function SnowCanvas() {
       if (maxH < 0.25) return;
 
       const startX = left + inset;
-      const baseY = top + 1.5;
+      const baseY = top + 1;
 
       const getX = (i: number) => startX + i * binWidth;
       const getY = (i: number) => top - bins[i];
 
-      // Build smooth quadratic Bezier ridge path
+      // Build smooth quadratic Bezier ridge path rising strictly upward from r.top
       const traceRidge = () => {
         ctx.moveTo(getX(0), baseY);
         ctx.lineTo(getX(0), getY(0));
@@ -410,13 +416,13 @@ export function SnowCanvas() {
         ctx.closePath();
       };
 
-      // Subtle soft shadow under snowdrift onto card top edge
+      // Subtle soft shadow onto the top border without bleeding into card text
       ctx.save();
       ctx.beginPath();
       traceRidge();
-      ctx.shadowColor = "rgba(15, 23, 42, 0.35)";
-      ctx.shadowBlur = 7;
-      ctx.shadowOffsetY = 2;
+      ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
 
       const grad = ctx.createLinearGradient(0, top - MAX_LEDGE_HEIGHT, 0, baseY);
       grad.addColorStop(0, "#ffffff");
@@ -476,9 +482,8 @@ export function SnowCanvas() {
       lastTime = now;
       elapsed += dt;
 
-      if (dirtyRects || now < scrollActiveUntil) {
-        measureLedges();
-      }
+      // Always measure live viewport rects on every frame (4-6 elements < 0.03ms) for zero scroll lag
+      measureLedges();
 
       ctx.clearRect(0, 0, width, height);
       const accentColor = THEME_PRESETS[themeRef.current].accentHex;
@@ -706,7 +711,7 @@ export function SnowCanvas() {
       } else {
         paused = false;
         lastTime = performance.now();
-        dirtyRects = true;
+        measureLedges();
         rafId = requestAnimationFrame(frame);
       }
     };
@@ -732,21 +737,24 @@ export function SnowCanvas() {
       window.removeEventListener("touchend", clearPointer);
       window.removeEventListener("sss:snowburst", onSnowburst);
     };
-  }, [snowEnabled]);
+  }, [snowEnabled, isClient]);
 
-  return (
+  if (!isClient) return null;
+
+  return createPortal(
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-40"
       style={{
         position: "fixed",
-        inset: 0,
+        top: 0,
+        left: 0,
         width: "100vw",
-        height: "100dvh",
+        height: "100vh",
         zIndex: 40,
         pointerEvents: "none",
       }}
-    />
+    />,
+    document.body
   );
 }

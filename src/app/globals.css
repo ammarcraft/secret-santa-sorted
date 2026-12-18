@@ -23,6 +23,9 @@
   --text-secondary: #FFE4E6;
   --snow-color: rgba(255, 245, 247, 0.92);
   --snow-caps-display: block;
+  --scroll-track: rgba(255, 255, 255, 0.04);
+  --scroll-thumb: rgba(225, 29, 72, 0.44);
+  --scroll-thumb-hover: rgba(244, 63, 94, 0.74);
 }
 
 * {
@@ -229,5 +232,43 @@ body {
   .frost-pill,
   .cta-primary {
     transition: none !important;
+  }
+}
+
+/* Theme-aware scrollbars (removes bright Windows track & arrow buttons) */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
   }
 }

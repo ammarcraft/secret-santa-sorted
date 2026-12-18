@@ -30,6 +30,9 @@ export interface ThemePreset {
   textSecondary: string;
   snowCapsEnabled: boolean;
   snowColor: string;
+  scrollTrack: string;
+  scrollThumb: string;
+  scrollThumbHover: string;
 }
 
 /**
@@ -72,6 +75,9 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     textSecondary: "#FFE4E6",
     snowCapsEnabled: GLOBAL_THEME_DEFAULTS.snowCapsEnabled,
     snowColor: "rgba(255, 245, 247, 0.92)",
+    scrollTrack: "rgba(255, 255, 255, 0.04)",
+    scrollThumb: "rgba(225, 29, 72, 0.44)",
+    scrollThumbHover: "rgba(244, 63, 94, 0.74)",
   },
   "midnight-chalet": {
     id: "midnight-chalet",
@@ -99,6 +105,9 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     textSecondary: "#CBD5E1",
     snowCapsEnabled: GLOBAL_THEME_DEFAULTS.snowCapsEnabled,
     snowColor: "rgba(224, 242, 254, 0.92)",
+    scrollTrack: "rgba(255, 255, 255, 0.04)",
+    scrollThumb: "rgba(56, 189, 248, 0.42)",
+    scrollThumbHover: "rgba(56, 189, 248, 0.72)",
   },
   "evergreen-pine": {
     id: "evergreen-pine",
@@ -126,6 +135,9 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     textSecondary: "#D1FAE5",
     snowCapsEnabled: GLOBAL_THEME_DEFAULTS.snowCapsEnabled,
     snowColor: "rgba(240, 253, 244, 0.92)",
+    scrollTrack: "rgba(255, 255, 255, 0.04)",
+    scrollThumb: "rgba(16, 185, 129, 0.44)",
+    scrollThumbHover: "rgba(52, 211, 153, 0.72)",
   },
   "glacier-frost": {
     id: "glacier-frost",
@@ -153,6 +165,9 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     textSecondary: "#E2E8F0",
     snowCapsEnabled: GLOBAL_THEME_DEFAULTS.snowCapsEnabled,
     snowColor: "rgba(236, 254, 255, 0.95)",
+    scrollTrack: "rgba(255, 255, 255, 0.04)",
+    scrollThumb: "rgba(34, 211, 238, 0.42)",
+    scrollThumbHover: "rgba(34, 211, 238, 0.72)",
   },
 };
 
@@ -194,4 +209,7 @@ export function applyThemeVariables(themeId: ThemeId) {
   root.style.setProperty("--text-secondary", preset.textSecondary);
   root.style.setProperty("--snow-color", preset.snowColor);
   root.style.setProperty("--snow-caps-display", preset.snowCapsEnabled ? "block" : "none");
+  root.style.setProperty("--scroll-track", preset.scrollTrack);
+  root.style.setProperty("--scroll-thumb", preset.scrollThumb);
+  root.style.setProperty("--scroll-thumb-hover", preset.scrollThumbHover);
 }
