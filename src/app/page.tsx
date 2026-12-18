@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { TopNav } from "@/components/TopNav";
+import { SnowLedgeCap } from "@/components/SnowLedgeCap";
 import { clampMaxPlayers, MAX_PLAYERS, MIN_PLAYERS, santaApi } from "@/lib/api";
 import { useThemeSettings } from "@/components/ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
@@ -212,7 +213,7 @@ export default function LandingPage() {
               </p>
             </div>
 
-            {/* 3-Column Translucent Summary Strip with Real Accumulating Snow Ledges */}
+            {/* 3-Column Translucent Summary Strip with Per-Card SnowLedgeCap */}
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 pt-2">
               {[
                 { label: "BUDGET", value: "₹500", sub: "INR · +₹100 OPT" },
@@ -221,10 +222,9 @@ export default function LandingPage() {
               ].map((item) => (
                 <div
                   key={item.label}
-                  data-snow-ledge="true"
-                  data-snow-inset="10"
-                  className="frost-card relative rounded-2xl px-4 py-4"
+                  className="frost-card relative overflow-visible rounded-2xl px-4 py-4"
                 >
+                  <SnowLedgeCap inset={12} />
                   <div className="font-mono-code text-[10px] font-semibold tracking-[0.16em] text-[var(--text-secondary)] opacity-80">
                     {item.label}
                   </div>
@@ -241,11 +241,8 @@ export default function LandingPage() {
 
           {/* Right Column: Floating Frosted Glass Room Card */}
           <section className="lg:col-span-5">
-            <div
-              data-snow-ledge="true"
-              data-snow-inset="14"
-              className="frost-card relative overflow-visible rounded-3xl"
-            >
+            <div className="frost-card relative overflow-visible rounded-3xl">
+              <SnowLedgeCap inset={16} />
               {/* Solid Top Status Strip */}
               <div
                 className="flex items-center justify-between rounded-t-[23px] px-5 py-2.5 text-xs font-semibold text-white"

@@ -4,6 +4,12 @@ import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useThemeSettings } from "./ThemeProvider";
 import { THEME_PRESETS } from "@/lib/themes";
+import {
+  CAP_HEIGHT_PX,
+  getSnowCaps,
+  MAX_CAP_HEIGHT,
+  relaxCapBins,
+} from "@/lib/snowCaps";
 
 interface Flake {
   x: number;
@@ -38,21 +44,7 @@ interface FrostRing {
   isBurst?: boolean;
 }
 
-interface LedgeState {
-  el: HTMLElement;
-  left: number;
-  top: number;
-  width: number;
-  inset: number;
-  binWidth: number;
-  bins: Float32Array;
-  visible: boolean;
-}
-
-const MAX_LEDGE_HEIGHT = 12;
-const BIN_SIZE_PX = 6;
 const MAX_POWDER_PARTICLES = 180;
-
 const emptySubscribe = () => () => {};
 
 export function triggerSnowburst() {
@@ -101,120 +93,6 @@ export function SnowCanvas() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resizeCanvas();
-
-    // --- Ledge Management (live getBoundingClientRect per frame for zero scroll drift) ---
-    const ledges = new Map<HTMLElement, LedgeState>();
-    let resizeObserver: ResizeObserver | null = null;
-
-    const createInitialBins = (usableWidth: number): Float32Array => {
-      const count = Math.max(12, Math.floor(usableWidth / BIN_SIZE_PX));
-      const bins = new Float32Array(count);
-      // Pre-seed a visible 5-9px organic curved snow layer tapering cleanly to 0px at rounded corners
-      const phase = Math.random() * Math.PI * 2;
-      for (let i = 0; i < count; i++) {
-        const t = i / (count - 1);
-        const edgeFade = Math.sin(t * Math.PI);
-        const wave =
-          6.8 +
-          1.6 * Math.sin(t * Math.PI * 2.5 + phase) +
-          0.7 * Math.cos(t * Math.PI * 5.3 + phase * 0.5);
-        bins[i] = Math.max(
-          0,
-          Math.min(MAX_LEDGE_HEIGHT, wave * Math.pow(edgeFade, 0.45))
-        );
-      }
-      bins[0] = 0;
-      bins[count - 1] = 0;
-      return bins;
-    };
-
-    const resampleBins = (oldBins: Float32Array, nextCount: number): Float32Array => {
-      const next = new Float32Array(nextCount);
-      if (oldBins.length < 2 || nextCount < 2) return next;
-      for (let i = 0; i < nextCount; i++) {
-        const srcPos = (i / (nextCount - 1)) * (oldBins.length - 1);
-        const lo = Math.floor(srcPos);
-        const hi = Math.min(oldBins.length - 1, lo + 1);
-        const frac = srcPos - lo;
-        next[i] = oldBins[lo] * (1 - frac) + oldBins[hi] * frac;
-      }
-      next[0] = 0;
-      next[nextCount - 1] = 0;
-      return next;
-    };
-
-    const syncLedgeElements = () => {
-      const found = new Set(
-        Array.from(document.querySelectorAll<HTMLElement>("[data-snow-ledge='true']"))
-      );
-
-      for (const [el] of ledges) {
-        if (!found.has(el)) {
-          resizeObserver?.unobserve(el);
-          ledges.delete(el);
-        }
-      }
-
-      for (const el of found) {
-        if (!ledges.has(el)) {
-          const rect = el.getBoundingClientRect();
-          const inset = Number(el.dataset.snowInset ?? 12);
-          const safeWidth = Math.max(120, rect.width);
-          const usable = Math.max(30, safeWidth - inset * 2);
-          const bins = createInitialBins(usable);
-          ledges.set(el, {
-            el,
-            left: rect.left,
-            top: rect.top,
-            width: rect.width,
-            inset,
-            binWidth: usable / (bins.length - 1),
-            bins,
-            visible: rect.width > 20 && rect.height > 8 && rect.bottom >= -40 && rect.top <= height + 40,
-          });
-          resizeObserver?.observe(el);
-        }
-      }
-    };
-
-    const measureLedges = () => {
-      for (const ledge of ledges.values()) {
-        const r = ledge.el.getBoundingClientRect();
-        ledge.left = r.left;
-        ledge.top = r.top;
-        ledge.visible =
-          r.width > 20 &&
-          r.height > 8 &&
-          r.bottom >= -40 &&
-          r.top <= height + 40;
-
-        if (Math.abs(r.width - ledge.width) > 4 && r.width > 24) {
-          const prevWasTiny = ledge.width < 24;
-          ledge.width = r.width;
-          const usable = Math.max(30, r.width - ledge.inset * 2);
-          const nextCount = Math.max(12, Math.floor(usable / BIN_SIZE_PX));
-          if (prevWasTiny) {
-            ledge.bins = createInitialBins(usable);
-          } else if (nextCount !== ledge.bins.length) {
-            ledge.bins = resampleBins(ledge.bins, nextCount);
-          }
-          ledge.binWidth = usable / (ledge.bins.length - 1);
-        }
-      }
-    };
-
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        measureLedges();
-      });
-    }
-
-    const mutationObserver = new MutationObserver(() => {
-      syncLedgeElements();
-    });
-    mutationObserver.observe(document.body, { childList: true, subtree: true });
-    syncLedgeElements();
-    const hydrateTimer = window.setTimeout(syncLedgeElements, 120);
 
     const makeFlake = (
       layer: "far" | "near" | "pixel",
@@ -317,16 +195,6 @@ export function SnowCanvas() {
       }
     };
 
-    const onResize = () => {
-      resizeCanvas();
-      measureLedges();
-    };
-
-    const onScroll = () => {
-      // Ledges also re-measure directly in rAF; listener ensures instant sync on nested scrolls
-      measureLedges();
-    };
-
     const onSnowburst = () => {
       const cx = width * 0.5;
       const cy = height * 0.42;
@@ -356,8 +224,7 @@ export function SnowCanvas() {
       });
     };
 
-    window.addEventListener("resize", onResize, { passive: true });
-    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("resize", resizeCanvas, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("pointerleave", clearPointer);
@@ -365,88 +232,6 @@ export function SnowCanvas() {
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     window.addEventListener("touchend", clearPointer);
     window.addEventListener("sss:snowburst", onSnowburst);
-
-    const relaxLedge = (bins: Float32Array) => {
-      const maxSlope = 1.35;
-      for (let i = 1; i < bins.length - 2; i++) {
-        const diff = bins[i] - bins[i + 1];
-        if (diff > maxSlope) {
-          const move = (diff - maxSlope) * 0.35;
-          bins[i] -= move;
-          bins[i + 1] = Math.min(MAX_LEDGE_HEIGHT, bins[i + 1] + move);
-        } else if (-diff > maxSlope) {
-          const move = (-diff - maxSlope) * 0.35;
-          bins[i + 1] -= move;
-          bins[i] = Math.min(MAX_LEDGE_HEIGHT, bins[i] + move);
-        }
-      }
-      bins[0] = 0;
-      bins[bins.length - 1] = 0;
-    };
-
-    const drawLedgeDrift = (ledge: LedgeState) => {
-      const { left, top, inset, binWidth, bins } = ledge;
-      const n = bins.length;
-      if (n < 3) return;
-
-      // Skip drawing if completely flat
-      let maxH = 0;
-      for (let i = 0; i < n; i++) {
-        if (bins[i] > maxH) maxH = bins[i];
-      }
-      if (maxH < 0.25) return;
-
-      const startX = left + inset;
-      const baseY = top + 1;
-
-      const getX = (i: number) => startX + i * binWidth;
-      const getY = (i: number) => top - bins[i];
-
-      // Build smooth quadratic Bezier ridge path rising strictly upward from r.top
-      const traceRidge = () => {
-        ctx.moveTo(getX(0), baseY);
-        ctx.lineTo(getX(0), getY(0));
-        for (let i = 1; i < n - 1; i++) {
-          const xc = (getX(i) + getX(i + 1)) * 0.5;
-          const yc = (getY(i) + getY(i + 1)) * 0.5;
-          ctx.quadraticCurveTo(getX(i), getY(i), xc, yc);
-        }
-        ctx.lineTo(getX(n - 1), getY(n - 1));
-        ctx.lineTo(getX(n - 1), baseY);
-        ctx.closePath();
-      };
-
-      // Subtle soft shadow onto the top border without bleeding into card text
-      ctx.save();
-      ctx.beginPath();
-      traceRidge();
-      ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
-      ctx.shadowBlur = 4;
-      ctx.shadowOffsetY = 1;
-
-      const grad = ctx.createLinearGradient(0, top - MAX_LEDGE_HEIGHT, 0, baseY);
-      grad.addColorStop(0, "#ffffff");
-      grad.addColorStop(0.6, "#f8fafc");
-      grad.addColorStop(1, "rgba(241, 245, 249, 0.86)");
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.restore();
-
-      // Crisp frost highlight along top contour
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(getX(0), getY(0));
-      for (let i = 1; i < n - 1; i++) {
-        const xc = (getX(i) + getX(i + 1)) * 0.5;
-        const yc = (getY(i) + getY(i + 1)) * 0.5;
-        ctx.quadraticCurveTo(getX(i), getY(i), xc, yc);
-      }
-      ctx.lineTo(getX(n - 1), getY(n - 1));
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-      ctx.restore();
-    };
 
     const drawPixelSnowflake = (
       x: number,
@@ -482,56 +267,83 @@ export function SnowCanvas() {
       lastTime = now;
       elapsed += dt;
 
-      // Always measure live viewport rects on every frame (4-6 elements < 0.03ms) for zero scroll lag
-      measureLedges();
-
       ctx.clearRect(0, 0, width, height);
       const accentColor = THEME_PRESETS[themeRef.current].accentHex;
 
-      // 1. Cursor/touch brush interaction against snow ledges
+      // Measure only visible registered caps for particle collisions & brushing
+      const visibleCaps: {
+        cap: ReturnType<typeof getSnowCaps> extends Set<infer T> ? T : never;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+      }[] = [];
+
+      for (const cap of getSnowCaps()) {
+        const r = cap.el.getBoundingClientRect();
+        if (r.width > 20 && r.bottom >= -20 && r.top <= height + 20) {
+          visibleCaps.push({
+            cap,
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+          });
+        }
+      }
+
+      // 1. Cursor / passive touch brush interaction against snow caps
       const pointerSpeed = Math.hypot(pointer.vx, pointer.vy);
-      if (pointer.active && (pointerSpeed > 18 || performance.now() - pointer.lastMoveAt < 80)) {
-        for (const ledge of ledges.values()) {
-          if (!ledge.visible) continue;
+      if (
+        pointer.active &&
+        (pointerSpeed > 18 || performance.now() - pointer.lastMoveAt < 80)
+      ) {
+        for (const vc of visibleCaps) {
+          const { cap, left, right, top } = vc;
+          const capBaseY = top + CAP_HEIGHT_PX;
           if (
-            pointer.y >= ledge.top - 22 &&
-            pointer.y <= ledge.top + 16 &&
-            pointer.x >= ledge.left &&
-            pointer.x <= ledge.left + ledge.width
+            pointer.y >= top - 14 &&
+            pointer.y <= capBaseY + 10 &&
+            pointer.x >= left &&
+            pointer.x <= right
           ) {
             const brushRadius = 26;
-            const startX = ledge.left + ledge.inset;
-            const n = ledge.bins.length;
+            const startX = left + cap.inset;
+            const n = cap.bins.length;
             let brushedAmount = 0;
 
             for (let i = 1; i < n - 1; i++) {
-              const bx = startX + i * ledge.binWidth;
+              const bx = startX + i * cap.binWidth;
               const dx = bx - pointer.x;
               const dist = Math.abs(dx);
-              if (dist < brushRadius && ledge.bins[i] > 0.15) {
+              if (dist < brushRadius && cap.bins[i] > 0.15) {
                 const factor = 1 - dist / brushRadius;
-                const removed = Math.min(ledge.bins[i], ledge.bins[i] * (0.45 + 0.45 * factor));
-                ledge.bins[i] -= removed;
+                const removed = Math.min(
+                  cap.bins[i],
+                  cap.bins[i] * (0.45 + 0.45 * factor)
+                );
+                cap.bins[i] -= removed;
                 brushedAmount += removed;
 
-                // Push some snow laterally toward the brush rim
-                const pushDir = pointer.vx !== 0 ? Math.sign(pointer.vx) : dx >= 0 ? 1 : -1;
+                const pushDir =
+                  pointer.vx !== 0 ? Math.sign(pointer.vx) : dx >= 0 ? 1 : -1;
                 const sideIdx = Math.min(n - 2, Math.max(1, i + pushDir * 3));
-                ledge.bins[sideIdx] = Math.min(
-                  MAX_LEDGE_HEIGHT,
-                  ledge.bins[sideIdx] + removed * 0.28
+                cap.bins[sideIdx] = Math.min(
+                  MAX_CAP_HEIGHT,
+                  cap.bins[sideIdx] + removed * 0.28
                 );
               }
             }
 
             if (brushedAmount > 0.4) {
-              relaxLedge(ledge.bins);
+              relaxCapBins(cap.bins);
+              cap.dirtyDraw = true;
               const spawnCount = Math.min(8, Math.ceil(brushedAmount * 0.9));
               for (let s = 0; s < spawnCount; s++) {
                 if (powder.length >= MAX_POWDER_PARTICLES) break;
                 powder.push({
                   x: pointer.x + (Math.random() - 0.5) * 20,
-                  y: ledge.top - 2 - Math.random() * 6,
+                  y: capBaseY - 4 - Math.random() * 6,
                   vx: pointer.vx * 0.25 + (Math.random() - 0.5) * 140,
                   vy: -30 - Math.random() * 75,
                   radius: 1.4 + Math.random() * 2.1,
@@ -545,21 +357,15 @@ export function SnowCanvas() {
         }
       }
 
-      // Decay pointer velocity smoothly when still
       pointer.vx *= 0.82;
       pointer.vy *= 0.82;
 
-      // 2. Render ledges underneath falling flakes
-      for (const ledge of ledges.values()) {
-        if (!ledge.visible) continue;
-        drawLedgeDrift(ledge);
-      }
-
-      // 3. Update & render falling flakes + ledge collision accumulation
+      // 2. Update & render falling flakes + cap collision accumulation
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
         const prevY = f.y;
-        const sway = Math.sin(elapsed * 1.4 + f.phase) * (f.layer === "far" ? 10 : 22);
+        const sway =
+          Math.sin(elapsed * 1.4 + f.phase) * (f.layer === "far" ? 10 : 22);
 
         if (pointer.active) {
           const dx = f.x - pointer.x;
@@ -591,37 +397,37 @@ export function SnowCanvas() {
         f.y += f.vy * dt;
         f.angle += f.spin * dt;
 
-        // Check collision with any visible snow ledge
+        // Check collision with registered card snow caps
         if (f.layer !== "pixel" && f.vy > 0) {
           let landed = false;
-          for (const ledge of ledges.values()) {
-            if (!ledge.visible) continue;
-            const startX = ledge.left + ledge.inset;
-            const endX = ledge.left + ledge.width - ledge.inset;
+          for (const vc of visibleCaps) {
+            const { cap, left, right, top } = vc;
+            const startX = left + cap.inset;
+            const endX = right - cap.inset;
             if (f.x >= startX && f.x <= endX) {
-              const binIdx = Math.round((f.x - startX) / ledge.binWidth);
-              if (binIdx > 0 && binIdx < ledge.bins.length - 1) {
-                const surfaceY = ledge.top - ledge.bins[binIdx];
+              const binIdx = Math.round((f.x - startX) / cap.binWidth);
+              if (binIdx > 0 && binIdx < cap.bins.length - 1) {
+                const surfaceY = top + CAP_HEIGHT_PX - cap.bins[binIdx];
                 if (prevY <= surfaceY + 4 && f.y >= surfaceY) {
-                  // Stick & raise local heightmap softly
-                  const mass = f.layer === "near" ? 0.95 : 0.55;
-                  ledge.bins[binIdx] = Math.min(
-                    MAX_LEDGE_HEIGHT,
-                    ledge.bins[binIdx] + mass
+                  const mass = f.layer === "near" ? 0.9 : 0.5;
+                  cap.bins[binIdx] = Math.min(
+                    MAX_CAP_HEIGHT,
+                    cap.bins[binIdx] + mass
                   );
                   if (binIdx > 1) {
-                    ledge.bins[binIdx - 1] = Math.min(
-                      MAX_LEDGE_HEIGHT,
-                      ledge.bins[binIdx - 1] + mass * 0.5
+                    cap.bins[binIdx - 1] = Math.min(
+                      MAX_CAP_HEIGHT,
+                      cap.bins[binIdx - 1] + mass * 0.5
                     );
                   }
-                  if (binIdx < ledge.bins.length - 2) {
-                    ledge.bins[binIdx + 1] = Math.min(
-                      MAX_LEDGE_HEIGHT,
-                      ledge.bins[binIdx + 1] + mass * 0.5
+                  if (binIdx < cap.bins.length - 2) {
+                    cap.bins[binIdx + 1] = Math.min(
+                      MAX_CAP_HEIGHT,
+                      cap.bins[binIdx + 1] + mass * 0.5
                     );
                   }
-                  relaxLedge(ledge.bins);
+                  relaxCapBins(cap.bins);
+                  cap.dirtyDraw = true;
                   flakes[i] = makeFlake(f.layer, true);
                   landed = true;
                   break;
@@ -652,7 +458,14 @@ export function SnowCanvas() {
         }
       }
 
-      // 4. Update & render brushed powder + burst snow particles
+      // Redraw only caps that changed this frame
+      for (const vc of visibleCaps) {
+        if (vc.cap.dirtyDraw) {
+          vc.cap.draw();
+        }
+      }
+
+      // 3. Update & render brushed powder + burst snow particles
       for (let i = powder.length - 1; i >= 0; i--) {
         const p = powder[i];
         p.life += dt;
@@ -660,7 +473,7 @@ export function SnowCanvas() {
           powder.splice(i, 1);
           continue;
         }
-        p.vy += 420 * dt; // gravity
+        p.vy += 420 * dt;
         p.vx *= Math.pow(0.4, dt);
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -675,7 +488,7 @@ export function SnowCanvas() {
         ctx.restore();
       }
 
-      // 5. Render melt & celebratory frost rings
+      // 4. Render melt & celebratory frost rings
       for (let i = rings.length - 1; i >= 0; i--) {
         const r = rings[i];
         r.radius += (r.isBurst ? 190 : 68) * dt;
@@ -711,7 +524,6 @@ export function SnowCanvas() {
       } else {
         paused = false;
         lastTime = performance.now();
-        measureLedges();
         rafId = requestAnimationFrame(frame);
       }
     };
@@ -722,13 +534,9 @@ export function SnowCanvas() {
     }
 
     return () => {
-      window.clearTimeout(hydrateTimer);
       cancelAnimationFrame(rafId);
-      resizeObserver?.disconnect();
-      mutationObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", resizeCanvas);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerleave", clearPointer);
@@ -750,7 +558,7 @@ export function SnowCanvas() {
         top: 0,
         left: 0,
         width: "100vw",
-        height: "100vh",
+        height: "100dvh",
         zIndex: 40,
         pointerEvents: "none",
       }}

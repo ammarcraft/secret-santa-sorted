@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeExclusionFeasibility,
   generateConstrainedDraw,
+  isDuplicateExclusionRule,
   isSingleHamiltonianCycle,
   repairDropout,
 } from "../src/lib/solver";
@@ -386,5 +388,50 @@ describe("Secret Santa Constrained Solver", () => {
     expect(thirdWrong.correct).toBe(false);
     expect(thirdWrong.self!.incomingSantaClues.guessState.heartsLeft).toBe(0);
     expect(thirdWrong.self!.incomingSantaClues.guessState.failed).toBe(true);
+  });
+
+  it("diagnoses N=3 mutual rules, 0-match deadlocks, valid N=3 one-way rule, and duplicate rules", () => {
+    const trio = makeParticipants(["Ammar", "Aarav", "King"]);
+
+    // 1. N=3 with 1 mutual rule -> infeasible, explicit 3-player one-way hint
+    const oneMutual: ExclusionRule[] = [
+      { id: "r1", fromId: "p2", toId: "p1", direction: "mutual", label: "Roommates" },
+    ];
+    const diag1 = analyzeExclusionFeasibility(trio, oneMutual);
+    expect(diag1.feasible).toBe(false);
+    expect(diag1.threePlayerMutualWarning).toBe(true);
+    expect(diag1.messages.some((m) => m.includes("In a 3-player room"))).toBe(true);
+    expect(diag1.suggestedRule?.canConvertToDirected).toBe(true);
+
+    // 2. N=3 with 2 mutual rules involving Aarav -> Aarav has 0 matches left
+    const twoMutual: ExclusionRule[] = [
+      { id: "r1", fromId: "p2", toId: "p1", direction: "mutual", label: "Roommates" },
+      { id: "r2", fromId: "p3", toId: "p2", direction: "mutual", label: "Couples" },
+    ];
+    const diag2 = analyzeExclusionFeasibility(trio, twoMutual);
+    expect(diag2.feasible).toBe(false);
+    expect(diag2.zeroOutParticipants.map((p) => p.name)).toContain("Aarav");
+    expect(diag2.zeroInParticipants.map((p) => p.name)).toContain("Aarav");
+    expect(diag2.deadlockedIds).toContain("p2");
+    expect(
+      diag2.messages.some((m) => m.includes("Aarav has 0 available matches left"))
+    ).toBe(true);
+
+    // 3. N=3 with 1 one-way rule -> feasible and produces valid cycle
+    const oneDirected: ExclusionRule[] = [
+      { id: "r1", fromId: "p2", toId: "p1", direction: "directed", label: "Last Year" },
+    ];
+    const diag3 = analyzeExclusionFeasibility(trio, oneDirected);
+    expect(diag3.feasible).toBe(true);
+    expect(diag3.threePlayerMutualWarning).toBe(false);
+    expect(diag3.messages).toEqual([]);
+    const validTrioDraw = generateConstrainedDraw(trio, oneDirected);
+    expect(validTrioDraw.ok).toBe(true);
+
+    // 4. Duplicate rule detection
+    expect(isDuplicateExclusionRule(oneMutual, "p1", "p2", "mutual")).toBe(true);
+    expect(isDuplicateExclusionRule(oneMutual, "p1", "p2", "directed")).toBe(true);
+    expect(isDuplicateExclusionRule(oneDirected, "p2", "p1", "directed")).toBe(true);
+    expect(isDuplicateExclusionRule(oneDirected, "p1", "p2", "directed")).toBe(false);
   });
 });

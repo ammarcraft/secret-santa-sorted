@@ -93,6 +93,28 @@ export interface ConflictRuleSummary {
   label?: string;
 }
 
+export interface FeasibilityDiagnostics {
+  feasible: boolean;
+  activeCount: number;
+  zeroOutParticipants: { id: string; name: string }[];
+  zeroInParticipants: { id: string; name: string }[];
+  deadlockedIds: string[];
+  outCounts: Record<string, number>;
+  inCounts: Record<string, number>;
+  threePlayerMutualWarning: boolean;
+  messages: string[];
+  suggestedRule?: {
+    id: string;
+    fromId: string;
+    toId: string;
+    fromName: string;
+    toName: string;
+    direction: ExclusionDirection;
+    label?: string;
+    canConvertToDirected: boolean;
+  };
+}
+
 export interface ConflictReport {
   summary: string;
   bottlenecks: ConflictBottleneck[];

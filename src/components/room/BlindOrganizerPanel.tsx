@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   CheckCircle2,
   Play,
   Plus,
@@ -13,6 +14,11 @@ import {
   UserPlus,
 } from "lucide-react";
 import type { BlindRoomView, BudgetConfig, ExclusionDirection } from "@/lib/types";
+import {
+  analyzeExclusionFeasibility,
+  isDuplicateExclusionRule,
+} from "@/lib/solver";
+import { SnowLedgeCap } from "@/components/SnowLedgeCap";
 
 interface Props {
   room: BlindRoomView;
@@ -48,7 +54,10 @@ export function BlindOrganizerPanel({
   onRunDraw,
   onSimulateDropout,
 }: Props) {
-  const activeMembers = room.participants.filter((p) => p.status !== "DROPPED");
+  const activeMembers = useMemo(
+    () => room.participants.filter((p) => p.status !== "DROPPED"),
+    [room.participants]
+  );
   const maxPlayers = room.maxPlayers ?? room.seatCapacity ?? 6;
   const isRoomFull = activeMembers.length >= maxPlayers;
 
@@ -60,24 +69,70 @@ export function BlindOrganizerPanel({
   const [ruleLabel, setRuleLabel] = useState("Roommates");
   const [dropTargetId, setDropTargetId] = useState(activeMembers[1]?.id ?? "");
 
-  const statusColor =
-    room.status === "DRAW_ACTIVE"
-      ? "var(--status-active)"
-      : room.status === "CONFLICT"
-      ? "var(--status-conflict)"
-      : "var(--status-waiting)";
+  const effectiveFromId = activeMembers.some((m) => m.id === fromId)
+    ? fromId
+    : activeMembers[0]?.id ?? "";
+  const effectiveToId = activeMembers.some((m) => m.id === toId)
+    ? toId
+    : activeMembers[1]?.id ?? activeMembers[0]?.id ?? "";
+  const effectiveDropId = activeMembers.some((m) => m.id === dropTargetId)
+    ? dropTargetId
+    : activeMembers[1]?.id ?? activeMembers[0]?.id ?? "";
 
-  const statusText =
-    room.status === "DRAW_ACTIVE"
-      ? "✓ BLIND DRAW ACTIVE · ZERO PAIR EXPOSURE"
-      : room.status === "CONFLICT"
-      ? "⚠ CONSTRAINT CONFLICT · ACTION REQUIRED"
-      : "● WAITING FOR DRAW";
+  const diagnostics = useMemo(
+    () => analyzeExclusionFeasibility(room.participants, room.exclusions),
+    [room.participants, room.exclusions]
+  );
+
+  const duplicateRuleActive = isDuplicateExclusionRule(
+    room.exclusions,
+    effectiveFromId,
+    effectiveToId,
+    direction
+  );
+
+  const hasConflict = !diagnostics.feasible || room.status === "CONFLICT";
+
+  const statusColor = hasConflict
+    ? "var(--status-conflict)"
+    : room.status === "DRAW_ACTIVE"
+    ? "var(--status-active)"
+    : "var(--status-waiting)";
+
+  const statusText = hasConflict
+    ? "⚠ CONSTRAINT CONFLICT · ACTION REQUIRED"
+    : room.status === "DRAW_ACTIVE"
+    ? "✓ BLIND DRAW ACTIVE · ZERO PAIR EXPOSURE"
+    : "● WAITING FOR DRAW";
 
   const handleAddRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fromId || !toId || fromId === toId) return;
-    await onAddExclusion({ fromId, toId, direction, label: ruleLabel });
+    if (
+      !effectiveFromId ||
+      !effectiveToId ||
+      effectiveFromId === effectiveToId ||
+      duplicateRuleActive
+    ) {
+      return;
+    }
+    await onAddExclusion({
+      fromId: effectiveFromId,
+      toId: effectiveToId,
+      direction,
+      label: ruleLabel,
+    });
+  };
+
+  const handleSwitchSuggestedToOneWay = async () => {
+    const s = diagnostics.suggestedRule;
+    if (!s || !s.canConvertToDirected || busy) return;
+    await onRemoveExclusion(s.id);
+    await onAddExclusion({
+      fromId: s.fromId,
+      toId: s.toId,
+      direction: "directed",
+      label: s.label || "Custom",
+    });
   };
 
   const findRuleBetween = (a: string, b: string) =>
@@ -102,14 +157,13 @@ export function BlindOrganizerPanel({
     }
   };
 
+  const deadlockedSet = new Set(diagnostics.deadlockedIds);
+
   return (
     <div className="space-y-6">
       {/* Top Status & Action Bar */}
-      <div
-        data-snow-ledge="true"
-        data-snow-inset="14"
-        className="frost-card relative rounded-3xl overflow-visible"
-      >
+      <div className="frost-card relative overflow-visible rounded-3xl">
+        <SnowLedgeCap inset={16} />
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-t-[23px] px-5 py-2.5 text-xs font-bold text-white"
           style={{ backgroundColor: statusColor }}
@@ -204,17 +258,21 @@ export function BlindOrganizerPanel({
           <div className="flex flex-col justify-between gap-3 border-t border-white/10 pt-4 lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
             <button
               type="button"
-              disabled={busy || activeMembers.length < 3}
+              disabled={busy || activeMembers.length < 3 || !diagnostics.feasible}
               onClick={onRunDraw}
-              className="cta-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold disabled:opacity-50"
+              className="cta-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Play className="h-4 w-4 fill-current" />
-              {room.drawMeta.hasDraw ? "Re-Run Blind Smart Draw" : "Run Smart Draw"}
+              {!diagnostics.feasible
+                ? "Resolve Conflict to Run Draw"
+                : room.drawMeta.hasDraw
+                ? "Re-Run Blind Smart Draw"
+                : "Run Smart Draw"}
             </button>
 
             <div className="flex items-center gap-2">
               <select
-                value={dropTargetId}
+                value={effectiveDropId}
                 onChange={(e) => setDropTargetId(e.target.value)}
                 disabled={!room.drawMeta.hasDraw || activeMembers.length <= 3}
                 aria-label="Select participant for dropout simulation"
@@ -229,8 +287,13 @@ export function BlindOrganizerPanel({
 
               <button
                 type="button"
-                disabled={busy || !room.drawMeta.hasDraw || !dropTargetId || activeMembers.length <= 3}
-                onClick={() => onSimulateDropout(dropTargetId)}
+                disabled={
+                  busy ||
+                  !room.drawMeta.hasDraw ||
+                  !effectiveDropId ||
+                  activeMembers.length <= 3
+                }
+                onClick={() => onSimulateDropout(effectiveDropId)}
                 className="frost-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-white/15 disabled:opacity-40"
               >
                 <UserMinus className="h-3.5 w-3.5" />
@@ -241,36 +304,64 @@ export function BlindOrganizerPanel({
         </div>
       </div>
 
-      {/* Conflict Diagnostics Banner (if rules block draw) */}
-      {room.lastConflict && (
-        <div className="frost-card rounded-2xl border-rose-400/40 bg-rose-950/35 p-5">
+      {/* Live Conflict Diagnostics Banner (shows proactively or after draw conflict) */}
+      {(hasConflict || room.lastConflict) && (
+        <div className="frost-card relative overflow-visible rounded-2xl border-rose-400/50 bg-rose-950/40 p-5">
+          <SnowLedgeCap inset={16} />
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
-            <div className="space-y-2">
-              <div className="text-sm font-bold text-white">
-                {room.lastConflict.summary}
+            <div className="flex-1 space-y-3">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-white">
+                  {diagnostics.messages[0] ??
+                    room.lastConflict?.summary ??
+                    "No valid Secret Santa matching satisfies all exclusion rules."}
+                </div>
+                {diagnostics.messages.length > 1 && (
+                  <ul className="space-y-1 text-xs text-rose-200">
+                    {diagnostics.messages.slice(1).map((msg, i) => (
+                      <li key={i}>• {msg}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {room.lastConflict.bottlenecks.length > 0 && (
-                <ul className="space-y-1 text-xs text-rose-200">
-                  {room.lastConflict.bottlenecks.map((b) => (
-                    <li key={b.participantId} className="font-mono-code">
-                      • {b.reason} (out: {b.validOutCount}, in: {b.validInCount})
-                    </li>
-                  ))}
-                </ul>
+
+              {diagnostics.suggestedRule && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRemoveExclusion(diagnostics.suggestedRule!.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300/45 bg-rose-500/25 px-3 py-1.5 text-xs font-bold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove {diagnostics.suggestedRule.fromName}{" "}
+                    {diagnostics.suggestedRule.direction === "mutual" ? "↔" : "→"}{" "}
+                    {diagnostics.suggestedRule.toName}
+                  </button>
+
+                  {diagnostics.suggestedRule.canConvertToDirected && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleSwitchSuggestedToOneWay}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/45 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      Switch to one-way (→)
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Visual Exclusion Matrix + Quick Member Adder */}
+      {/* Visual Exclusion Matrix + Non-Leaking Audit Timeline */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div
-          data-snow-ledge="true"
-          data-snow-inset="14"
-          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4"
-        >
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4">
+          <SnowLedgeCap inset={16} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-white">
@@ -298,7 +389,7 @@ export function BlindOrganizerPanel({
             </div>
           </div>
 
-          {/* Clickable Grid Matrix */}
+          {/* Clickable Grid Matrix with Deadlock Row/Column Highlights */}
           <div className="overflow-x-auto pb-1">
             <table className="w-full border-collapse text-center">
               <thead>
@@ -306,109 +397,159 @@ export function BlindOrganizerPanel({
                   <th className="p-1.5 text-left font-mono-code text-[10px] text-white/50">
                     GIVER \ REC
                   </th>
-                  {activeMembers.map((col) => (
-                    <th
-                      key={col.id}
-                      className="p-1.5 font-mono-code text-[11px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      {col.name.slice(0, 6)}
-                    </th>
-                  ))}
+                  {activeMembers.map((col) => {
+                    const colIn = diagnostics.inCounts[col.id] ?? 0;
+                    const colDeadlocked = deadlockedSet.has(col.id) || colIn === 0;
+                    return (
+                      <th
+                        key={col.id}
+                        className={`p-1.5 font-mono-code text-[11px] font-semibold ${
+                          colDeadlocked
+                            ? "text-rose-300"
+                            : "text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <div>{col.name.slice(0, 6)}</div>
+                        {colIn === 0 && (
+                          <div className="text-[9px] font-bold text-rose-400">
+                            0 in
+                          </div>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
-                {activeMembers.map((row) => (
-                  <tr key={row.id}>
-                    <td className="p-1.5 text-left font-mono-code text-[11px] font-semibold text-white">
-                      {row.name}
-                    </td>
-                    {activeMembers.map((col) => {
-                      const isSelf = row.id === col.id;
-                      const rule = !isSelf ? findRuleBetween(row.id, col.id) : undefined;
-                      const blockedThisWay =
-                        rule &&
-                        (rule.direction === "mutual" ||
-                          (rule.fromId === row.id && rule.toId === col.id));
-                      return (
-                        <td key={col.id} className="p-1">
-                          <button
-                            type="button"
-                            disabled={isSelf || busy}
-                            onClick={() => handleMatrixCellClick(row.id, col.id)}
-                            title={
-                              isSelf
-                                ? "Self-draw always blocked"
-                                : blockedThisWay
-                                ? `${row.name} × ${col.name} (${rule?.label || "Blocked"}) — click to remove`
-                                : `Allow ${row.name} -> ${col.name} — click to block`
-                            }
-                            className={`h-8 w-full min-w-[38px] rounded-lg border font-mono-code text-[11px] font-bold transition ${
-                              isSelf
-                                ? "cursor-not-allowed border-white/5 bg-white/5 text-white/25"
-                                : blockedThisWay
-                                ? "border-rose-400/50 bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
-                                : "border-white/10 bg-black/20 text-emerald-300/60 hover:border-amber-400/40 hover:text-white"
-                            }`}
-                          >
-                            {isSelf ? "—" : blockedThisWay ? "✕" : "✓"}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {activeMembers.map((row) => {
+                  const rowOut = diagnostics.outCounts[row.id] ?? 0;
+                  const rowDeadlocked = deadlockedSet.has(row.id);
+                  return (
+                    <tr
+                      key={row.id}
+                      className={rowDeadlocked ? "bg-rose-500/5" : undefined}
+                    >
+                      <td className="p-1.5 text-left font-mono-code text-[11px] font-semibold">
+                        <div
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 ${
+                            rowDeadlocked
+                              ? "border border-rose-400/50 bg-rose-500/15 text-rose-200"
+                              : "text-white"
+                          }`}
+                        >
+                          <span>{row.name}</span>
+                          {rowOut === 0 && (
+                            <span className="rounded bg-rose-500/30 px-1 py-0.5 text-[9px] font-bold text-rose-200">
+                              0 left
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      {activeMembers.map((col) => {
+                        const isSelf = row.id === col.id;
+                        const rule = !isSelf
+                          ? findRuleBetween(row.id, col.id)
+                          : undefined;
+                        const blockedThisWay =
+                          rule &&
+                          (rule.direction === "mutual" ||
+                            (rule.fromId === row.id && rule.toId === col.id));
+                        return (
+                          <td key={col.id} className="p-1">
+                            <button
+                              type="button"
+                              disabled={isSelf || busy}
+                              onClick={() => handleMatrixCellClick(row.id, col.id)}
+                              title={
+                                isSelf
+                                  ? "Self-draw always blocked"
+                                  : blockedThisWay
+                                  ? `${row.name} × ${col.name} (${rule?.label || "Blocked"}) — click to remove`
+                                  : `Allow ${row.name} -> ${col.name} — click to block`
+                              }
+                              className={`h-8 w-full min-w-[38px] rounded-lg border font-mono-code text-[11px] font-bold transition ${
+                                isSelf
+                                  ? "cursor-not-allowed border-white/5 bg-white/5 text-white/25"
+                                  : blockedThisWay
+                                  ? "border-rose-400/50 bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
+                                  : "border-white/10 bg-black/20 text-emerald-300/60 hover:border-amber-400/40 hover:text-white"
+                              }`}
+                            >
+                              {isSelf ? "—" : blockedThisWay ? "✕" : "✓"}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
-          {/* Directed / Custom Rule Adder */}
-          <form onSubmit={handleAddRule} className="grid grid-cols-1 gap-2 sm:grid-cols-12 pt-1">
-            <select
-              value={fromId}
-              onChange={(e) => setFromId(e.target.value)}
-              className="frost-input rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
+          {/* Directed / Custom Rule Adder with Duplicate Guard */}
+          <div className="space-y-2 pt-1">
+            <form
+              onSubmit={handleAddRule}
+              className="grid grid-cols-1 gap-2 sm:grid-cols-12"
             >
-              {activeMembers.map((m) => (
-                <option key={m.id} value={m.id} className="bg-zinc-900">
-                  {m.name}
+              <select
+                value={effectiveFromId}
+                onChange={(e) => setFromId(e.target.value)}
+                className="frost-input rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
+              >
+                {activeMembers.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-zinc-900">
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={direction}
+                onChange={(e) => setDirection(e.target.value as ExclusionDirection)}
+                className="frost-input font-mono-code rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
+              >
+                <option value="mutual" className="bg-zinc-900">
+                  ↔ Mutual
                 </option>
-              ))}
-            </select>
-
-            <select
-              value={direction}
-              onChange={(e) => setDirection(e.target.value as ExclusionDirection)}
-              className="frost-input font-mono-code rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
-            >
-              <option value="mutual" className="bg-zinc-900">
-                ↔ Mutual
-              </option>
-              <option value="directed" className="bg-zinc-900">
-                → One-Way
-              </option>
-            </select>
-
-            <select
-              value={toId}
-              onChange={(e) => setToId(e.target.value)}
-              className="frost-input rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
-            >
-              {activeMembers.map((m) => (
-                <option key={m.id} value={m.id} className="bg-zinc-900">
-                  {m.name}
+                <option value="directed" className="bg-zinc-900">
+                  → One-Way
                 </option>
-              ))}
-            </select>
+              </select>
 
-            <button
-              type="submit"
-              disabled={busy || fromId === toId}
-              className="frost-pill inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 sm:col-span-3"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Rule
-            </button>
-          </form>
+              <select
+                value={effectiveToId}
+                onChange={(e) => setToId(e.target.value)}
+                className="frost-input rounded-xl px-2.5 py-2 text-xs sm:col-span-3"
+              >
+                {activeMembers.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-zinc-900">
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="submit"
+                disabled={
+                  busy ||
+                  effectiveFromId === effectiveToId ||
+                  duplicateRuleActive
+                }
+                className="frost-pill inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 sm:col-span-3"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Rule
+              </button>
+            </form>
+
+            {duplicateRuleActive && (
+              <div className="font-mono-code text-[11px] text-amber-300">
+                Rule already active for this pair and direction.
+              </div>
+            )}
+          </div>
 
           {/* Active Rules Pills */}
           {room.exclusions.length > 0 && (
@@ -444,14 +585,26 @@ export function BlindOrganizerPanel({
               })}
             </div>
           )}
+
+          {/* Inline Pre-Draw Feasibility Warning Under Matrix */}
+          {!diagnostics.feasible && diagnostics.messages.length > 0 && (
+            <div className="rounded-2xl border border-rose-400/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-100 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-rose-200">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>Draw currently blocked:</span>
+              </div>
+              {diagnostics.messages.map((m, idx) => (
+                <div key={idx} className="text-[11px] text-rose-200/90">
+                  • {m}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Non-Leaking Audit Timeline + Add Friend */}
-        <div
-          data-snow-ledge="true"
-          data-snow-inset="14"
-          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4"
-        >
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
+          <SnowLedgeCap inset={16} />
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white">
               Blind Audit Timeline

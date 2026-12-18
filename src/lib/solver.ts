@@ -4,7 +4,9 @@ import type {
   ConflictReport,
   ConflictRuleSummary,
   DrawResult,
+  ExclusionDirection,
   ExclusionRule,
+  FeasibilityDiagnostics,
   Participant,
   RepairEdge,
   RepairResult,
@@ -624,5 +626,144 @@ export function repairDropout(
     auditSummary: `Minimum-perturbation repair completed: ${changedCount} edge${
       changedCount === 1 ? "" : "s"
     } updated, ${unaffectedCount} unaffected.`,
+  };
+}
+
+export function isDuplicateExclusionRule(
+  exclusions: ExclusionRule[],
+  fromId: string,
+  toId: string,
+  direction: ExclusionDirection
+): boolean {
+  if (!fromId || !toId || fromId === toId) return false;
+  return exclusions.some((r) => {
+    if (r.direction === "mutual") {
+      return (
+        (r.fromId === fromId && r.toId === toId) ||
+        (r.fromId === toId && r.toId === fromId)
+      );
+    }
+    return direction === "directed" && r.fromId === fromId && r.toId === toId;
+  });
+}
+
+export function analyzeExclusionFeasibility(
+  participants: Participant[],
+  exclusions: ExclusionRule[]
+): FeasibilityDiagnostics {
+  const active = getActiveParticipants(participants);
+  const activeIds = active.map((p) => p.id);
+  const byId = new Map(active.map((p) => [p.id, p]));
+  const blocked = buildBlockedMap(activeIds, exclusions);
+
+  const outCounts: Record<string, number> = {};
+  const inCounts: Record<string, number> = {};
+  for (const id of activeIds) {
+    outCounts[id] = 0;
+    inCounts[id] = 0;
+  }
+
+  for (const u of activeIds) {
+    const blk = blocked.get(u) ?? new Set([u]);
+    for (const v of activeIds) {
+      if (!blk.has(v)) {
+        outCounts[u] += 1;
+        inCounts[v] += 1;
+      }
+    }
+  }
+
+  const zeroOutParticipants = active
+    .filter((p) => outCounts[p.id] === 0)
+    .map((p) => ({ id: p.id, name: p.name }));
+  const zeroInParticipants = active
+    .filter((p) => inCounts[p.id] === 0)
+    .map((p) => ({ id: p.id, name: p.name }));
+
+  const activeRules = exclusions.filter(
+    (r) => byId.has(r.fromId) && byId.has(r.toId)
+  );
+  const threePlayerMutualWarning =
+    active.length === 3 && activeRules.some((r) => r.direction === "mutual");
+
+  const drawCheck = generateConstrainedDraw(active, exclusions);
+  const feasible = drawCheck.ok;
+
+  const deadlockedSet = new Set<string>([
+    ...zeroOutParticipants.map((p) => p.id),
+    ...zeroInParticipants.map((p) => p.id),
+    ...(drawCheck.conflict?.bottlenecks.map((b) => b.participantId) ?? []),
+  ]);
+
+  const messages: string[] = [];
+  if (active.length < 3) {
+    messages.push(
+      `At least 3 active participants are required for a Secret Santa draw (currently ${active.length}).`
+    );
+  } else {
+    if (threePlayerMutualWarning) {
+      messages.push(
+        "In a 3-player room, even 1 mutual block makes a draw impossible — use a one-way rule (→) instead."
+      );
+    }
+
+    const zeroOutSet = new Set(zeroOutParticipants.map((p) => p.id));
+    for (const p of zeroOutParticipants) {
+      messages.push(
+        `${p.name} has 0 available matches left — remove a rule involving ${p.name} or switch it to a one-way rule.`
+      );
+    }
+    for (const p of zeroInParticipants) {
+      if (!zeroOutSet.has(p.id)) {
+        messages.push(
+          `No one can draw ${p.name} under current rules — remove a rule targeting ${p.name} or switch it to a one-way rule.`
+        );
+      }
+    }
+
+    if (!feasible && messages.length === 0) {
+      messages.push(
+        "These rules block every valid Secret Santa loop — try removing 1 rule."
+      );
+    }
+  }
+
+  let suggestedRule: FeasibilityDiagnostics["suggestedRule"];
+  if (!feasible && activeRules.length > 0) {
+    const picked =
+      activeRules.find(
+        (r) =>
+          r.direction === "mutual" &&
+          (deadlockedSet.has(r.fromId) || deadlockedSet.has(r.toId))
+      ) ??
+      activeRules.find((r) => r.direction === "mutual") ??
+      activeRules.find(
+        (r) => deadlockedSet.has(r.fromId) || deadlockedSet.has(r.toId)
+      ) ??
+      activeRules[0];
+
+    suggestedRule = {
+      id: picked.id,
+      fromId: picked.fromId,
+      toId: picked.toId,
+      fromName: byId.get(picked.fromId)?.name ?? picked.fromId,
+      toName: byId.get(picked.toId)?.name ?? picked.toId,
+      direction: picked.direction,
+      label: picked.label,
+      canConvertToDirected: picked.direction === "mutual",
+    };
+  }
+
+  return {
+    feasible,
+    activeCount: active.length,
+    zeroOutParticipants,
+    zeroInParticipants,
+    deadlockedIds: Array.from(deadlockedSet),
+    outCounts,
+    inCounts,
+    threePlayerMutualWarning,
+    messages,
+    suggestedRule,
   };
 }
