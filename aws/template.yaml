@@ -258,6 +258,22 @@ Resources:
             Path: /rooms/{code}/guess-santa
             Method: POST
 
+  GiftHeartFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: gift-heart.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/gift-heart
+            Method: POST
+
   RoomSettingsFunction:
     Type: AWS::Serverless::Function
     Properties:

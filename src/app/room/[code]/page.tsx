@@ -389,6 +389,9 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
                 const sv = await santaApi.saveVibe(code, activeUserId, vibe);
                 setSelfView(sv);
                 setRoom(await santaApi.getBlindRoomView(code));
+                if (sv?.rewardGranted && sv.rewardAmount) {
+                  showNotice(`+${sv.rewardAmount} Candy Coins earned for Vibe Check!`);
+                }
               } catch (err) {
                 handleActionError(err, "Failed to save vibe tags.");
               }
@@ -398,6 +401,9 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
                 const sv = await santaApi.saveWishlist(code, activeUserId, items);
                 setSelfView(sv);
                 setRoom(await santaApi.getBlindRoomView(code));
+                if (sv?.rewardGranted && sv.rewardAmount) {
+                  showNotice(`+${sv.rewardAmount} Candy Coins earned for Wishlist!`);
+                }
               } catch (err) {
                 handleActionError(err, "Failed to save wishlist.");
               }
@@ -428,6 +434,9 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
                   text
                 );
                 setSelfView(sv);
+                if (sv?.rewardGranted && sv.rewardAmount) {
+                  showNotice(`+${sv.rewardAmount} Candy Coins earned for Whisper Q&A!`);
+                }
               } catch (err) {
                 handleActionError(err, "Failed to send whisper.");
               }
@@ -436,6 +445,9 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
               try {
                 const sv = await santaApi.saveClues(code, activeUserId, clues);
                 setSelfView(sv);
+                if (sv?.rewardGranted && sv.rewardAmount) {
+                  showNotice(`+${sv.rewardAmount} Candy Coins earned for leaving 3 Clues!`);
+                }
               } catch (err) {
                 handleActionError(err, "Failed to save clues.");
               }
@@ -454,6 +466,26 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
               } catch (err) {
                 handleActionError(err, "Failed to submit guess.");
                 return {};
+              }
+            }}
+            onGiftHeart={async (receiverId: string) => {
+              try {
+                const res = await santaApi.giftHeart(code, activeUserId, receiverId);
+                setSelfView(res.self);
+                setRoom(res.room);
+                playFrostChime("celebrate", soundEnabled);
+                showNotice("Anonymous +1 Heart lifeline sent (-50 Candy Coins).");
+              } catch (err) {
+                handleActionError(err, "Unable to send Mystery Lifeline.");
+                throw err;
+              }
+            }}
+            onDismissLifeline={async () => {
+              try {
+                const sv = await santaApi.dismissLifelineNotice(code, activeUserId);
+                setSelfView(sv);
+              } catch (err) {
+                handleActionError(err, "Failed to dismiss notice.");
               }
             }}
           />

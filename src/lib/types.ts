@@ -14,6 +14,33 @@ export interface WishlistItem {
   priority: boolean;
 }
 
+export type RewardKey =
+  | "wishlist_saved"
+  | "vibe_saved"
+  | "clues_saved"
+  | "whisper_sent";
+
+export type RewardFlags = Partial<Record<RewardKey, boolean>>;
+
+export interface ParticipantWallet {
+  candyCoins: number;
+  rewardFlags: RewardFlags;
+  heartGiftsSent: number;
+  heartGiftsReceived: number;
+  giftedToIds: string[];
+  unseenLifelines: number;
+  pendingLifelineNotice: boolean;
+}
+
+export interface SupportCircleMember {
+  id: string;
+  name: string;
+  hearts: number;
+  droppedOut: boolean;
+  guessedCorrectly: boolean;
+  heartGiftsReceived: number;
+}
+
 export interface Participant {
   id: string;
   name: string;
@@ -22,6 +49,14 @@ export interface Participant {
   status: ParticipantStatus;
   vibeTags?: VibeTags;
   wishlist: WishlistItem[];
+  candyCoins?: number;
+  hearts?: number;
+  rewardFlags?: RewardFlags;
+  heartGiftsSent?: number;
+  heartGiftsReceived?: number;
+  giftedToIds?: string[];
+  unseenLifelines?: number;
+  pendingLifelineNotice?: boolean;
 }
 
 export type ExclusionDirection = "mutual" | "directed";
@@ -117,7 +152,15 @@ export interface MaskedEdge {
 export interface AuditEvent {
   id: string;
   timestamp: string;
-  type: "ROOM_CREATED" | "MEMBER_JOINED" | "EXCLUSION_UPDATED" | "DRAW_RUN" | "DROPOUT_REPAIRED" | "GIFT_UPDATED" | "SANTA_GUESSED";
+  type:
+    | "ROOM_CREATED"
+    | "MEMBER_JOINED"
+    | "EXCLUSION_UPDATED"
+    | "DRAW_RUN"
+    | "DROPOUT_REPAIRED"
+    | "GIFT_UPDATED"
+    | "SANTA_GUESSED"
+    | "HEART_GIFTED";
   message: string;
 }
 
@@ -155,6 +198,7 @@ export interface BlindRoomView {
   };
   auditTimeline: AuditEvent[];
   leaderboard: LeaderboardEntry[];
+  supportCircle?: SupportCircleMember[];
   lastConflict?: ConflictReport;
 }
 
@@ -178,6 +222,12 @@ export interface ParticipantSelfView {
     candidates: { id: string; name: string }[];
   };
   whisperFromSanta: WhisperMessage[];
+  wallet: ParticipantWallet;
+  supportCircle: SupportCircleMember[];
+  candyCoins?: number;
+  rewardGranted?: RewardKey;
+  rewardAmount?: number;
+  rewardFlags?: RewardFlags;
 }
 
 export interface SecretRoomRecord {
@@ -186,6 +236,7 @@ export interface SecretRoomRecord {
   exchangeDate: string;
   maxPlayers: number;
   seatCapacity: number;
+  version?: number;
   budget: BudgetConfig;
   participants: Participant[];
   exclusions: ExclusionRule[];

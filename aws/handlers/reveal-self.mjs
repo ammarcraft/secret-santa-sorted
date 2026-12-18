@@ -20,10 +20,21 @@ export const handler = withErrorHandling("RevealSelf", async (event) => {
   }
 
   const body = parseBody(event);
-  if (!body.giverId) return json(400, { error: "giverId is required" });
+  const targetId = body.giverId || body.participantId;
+  if (!targetId) return json(400, { error: "giverId is required" });
+
+  if (body.action === "dismiss-lifeline") {
+    const p = (room.participants || []).find((x) => x.id === targetId);
+    if (!p) return json(404, { error: "Participant not found" });
+    p.unseenLifelines = 0;
+    p.pendingLifelineNotice = false;
+    await putRoomItem(room);
+    return json(200, projectParticipantSelfView(room, targetId));
+  }
+
   room.unwrappedByGiver = room.unwrappedByGiver || {};
-  room.unwrappedByGiver[body.giverId] = true;
+  room.unwrappedByGiver[targetId] = true;
   await putRoomItem(room);
-  const self = projectParticipantSelfView(room, body.giverId);
+  const self = projectParticipantSelfView(room, targetId);
   return self ? json(200, self) : json(404, { error: "Participant not found" });
 });

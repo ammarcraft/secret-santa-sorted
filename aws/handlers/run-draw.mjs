@@ -42,6 +42,8 @@ export const handler = withErrorHandling("RunDraw", async (event) => {
     maskedAliasById[p.id] = `P${indices[i]}`;
   });
 
+  const isInitialDemo26 = code === "DEMO-26" && !room.drawnAt;
+
   room.assignments = res.assignments;
   room.isHamiltonianCycle = Boolean(res.isHamiltonianCycle);
   room.drawnAt = new Date().toISOString();
@@ -51,6 +53,37 @@ export const handler = withErrorHandling("RunDraw", async (event) => {
   delete room.lastConflict;
   room.unwrappedByGiver = {};
   room.guessByReceiver = {};
+
+  for (const p of room.participants) {
+    p.hearts = 3;
+  }
+
+  if (isInitialDemo26) {
+    const kabir = room.participants.find((p) => p.name === "Kabir");
+    const meera = room.participants.find((p) => p.name === "Meera");
+    if (kabir) {
+      kabir.hearts = 1;
+      room.guessByReceiver[kabir.id] = {
+        unlockedCount: 1,
+        heartsLeft: 1,
+        guesses: [],
+        solved: false,
+        failed: false,
+        score: 0,
+      };
+    }
+    if (meera) {
+      meera.hearts = 2;
+      room.guessByReceiver[meera.id] = {
+        unlockedCount: 1,
+        heartsLeft: 2,
+        guesses: [],
+        solved: false,
+        failed: false,
+        score: 0,
+      };
+    }
+  }
   room.auditTimeline.unshift({
     id: uid("evt"),
     timestamp: new Date().toISOString(),

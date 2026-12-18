@@ -7,6 +7,7 @@ import {
   requireCode,
   withErrorHandling,
 } from "./lib/dynamo.mjs";
+import { grantOneTimeReward, qualifiesForVibeReward } from "./lib/economy.mjs";
 
 export const handler = withErrorHandling("SaveVibe", async (event) => {
   const code = requireCode(event);
@@ -22,6 +23,20 @@ export const handler = withErrorHandling("SaveVibe", async (event) => {
   if (body.vibeTags && typeof body.vibeTags === "object") {
     participant.vibeTags = body.vibeTags;
   }
+
+  const reward = grantOneTimeReward(
+    participant,
+    "vibe_saved",
+    qualifiesForVibeReward(participant.vibeTags)
+  );
+
   await putRoomItem(room);
-  return json(200, projectParticipantSelfView(room, body.participantId));
+  const self = projectParticipantSelfView(room, body.participantId);
+  return json(200, {
+    ...self,
+    candyCoins: self.wallet.candyCoins,
+    rewardGranted: reward.rewardGranted,
+    rewardAmount: reward.rewardAmount,
+    rewardFlags: self.wallet.rewardFlags,
+  });
 });

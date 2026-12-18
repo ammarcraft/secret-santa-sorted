@@ -9,6 +9,7 @@ import {
   uid,
   withErrorHandling,
 } from "./lib/dynamo.mjs";
+import { hydrateParticipantEconomy } from "./lib/economy.mjs";
 
 export const handler = withErrorHandling("JoinRoom", async (event) => {
   const code = requireCode(event);
@@ -48,12 +49,12 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
   }
 
   const participantId = uid("p");
-  const nextParticipant = {
+  const nextParticipant = hydrateParticipantEconomy({
     id: participantId,
     name,
     status: "READY",
     wishlist: [],
-  };
+  });
   if (typeof body.handle === "string" && body.handle.trim()) {
     nextParticipant.handle = body.handle.trim();
   }

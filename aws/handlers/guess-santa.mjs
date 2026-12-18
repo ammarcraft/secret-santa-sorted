@@ -76,6 +76,13 @@ export const handler = withErrorHandling("GuessSanta", async (event) => {
     }
   }
 
+  const receiverParticipant = (room.participants || []).find(
+    (p) => p.id === receiverId
+  );
+  if (receiverParticipant) {
+    receiverParticipant.hearts = state.heartsLeft;
+  }
+
   room.guessByReceiver[receiverId] = state;
   await putRoomItem(room);
 

@@ -3,9 +3,12 @@
 import React, { useState } from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Gift,
   Heart,
+  HeartHandshake,
   HelpCircle,
   Lock,
   MessageCircle,
@@ -17,7 +20,14 @@ import {
   Trash2,
   Trophy,
   Unlock,
+  X,
 } from "lucide-react";
+import {
+  HEART_GIFT_COST,
+  MAX_GIFTS_RECEIVED_PER_PLAYER,
+  MAX_GIFTS_SENT_PER_PLAYER,
+  MAX_HEARTS,
+} from "@/lib/economy";
 import type {
   BlindRoomView,
   GiftStatus,
@@ -44,6 +54,8 @@ interface Props {
     action: "unlock" | "guess",
     guessedGiverId?: string
   ) => Promise<{ correct?: boolean }>;
+  onGiftHeart: (receiverId: string) => Promise<void>;
+  onDismissLifeline: () => Promise<void>;
 }
 
 const GIFT_STEPS: { id: GiftStatus; label: string }[] = [
@@ -65,6 +77,8 @@ export function ParticipantViewPanel({
   onSendWhisper,
   onSaveClues,
   onGuessSanta,
+  onGiftHeart,
+  onDismissLifeline,
 }: Props) {
   const { soundEnabled } = useThemeSettings();
   const activeMembers = room.participants.filter((p) => p.status !== "DROPPED");
@@ -92,6 +106,13 @@ export function ParticipantViewPanel({
   );
   const [guessFeedback, setGuessFeedback] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [confirmGiftTargetId, setConfirmGiftTargetId] = useState<string | null>(null);
+  const [giftingId, setGiftingId] = useState<string | null>(null);
+  const [lifelineFeedback, setLifelineFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   if (!selfView) {
     return (
@@ -201,34 +222,122 @@ export function ParticipantViewPanel({
 
   return (
     <div className="space-y-6">
-      {/* Demo Friend Switcher Bar */}
+      {/* Demo Friend Switcher + Candy Coins Wallet Pill */}
       <div className="frost-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-        <div className="font-mono-code text-xs font-bold tracking-wider text-[var(--accent-hex)]">
-          ACTIVE FRIEND VIEW
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="font-mono-code text-xs font-bold tracking-wider text-[var(--accent-hex)]">
+            ACTIVE FRIEND VIEW
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {activeMembers.map((m) => {
+              const active = m.id === activeUserId;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    playFrostChime("click", soundEnabled);
+                    onSelectUser(m.id);
+                  }}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "cta-primary"
+                      : "frost-pill text-[var(--text-secondary)] hover:text-white"
+                  }`}
+                >
+                  {m.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {activeMembers.map((m) => {
-            const active = m.id === activeUserId;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  playFrostChime("click", soundEnabled);
-                  onSelectUser(m.id);
-                }}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? "cta-primary"
-                    : "frost-pill text-[var(--text-secondary)] hover:text-white"
-                }`}
-              >
-                {m.name}
-              </button>
-            );
-          })}
+
+        {/* Candy Coins Wallet Pill */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              playFrostChime("click", soundEnabled);
+              setWalletOpen((o) => !o);
+            }}
+            className="frost-pill font-mono-code inline-flex items-center gap-2 rounded-full border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/25"
+          >
+            <span aria-hidden="true">🍬</span>
+            <span>{selfView.wallet.candyCoins} Candy Coins</span>
+            {walletOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 text-amber-300" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-amber-300" />
+            )}
+          </button>
+
+          {walletOpen && (
+            <div className="frost-card animate-modal-enter absolute right-0 z-40 mt-2 w-72 rounded-2xl p-4 shadow-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono-code text-[11px] font-bold tracking-wider text-[var(--accent-hex)]">
+                  HOW TO EARN CANDY COINS
+                </span>
+                <span className="font-mono-code text-[10px] text-white/60">
+                  {selfView.wallet.heartGiftsSent}/{MAX_GIFTS_SENT_PER_PLAYER} GIFTS SENT
+                </span>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                {[
+                  { key: "wishlist_saved" as const, label: "Save wishlist item", pts: "+25" },
+                  { key: "vibe_saved" as const, label: "Complete vibe quiz", pts: "+15" },
+                  { key: "clues_saved" as const, label: "Leave 3 Santa clues", pts: "+30" },
+                  { key: "whisper_sent" as const, label: "Send a whisper Q&A", pts: "+10" },
+                ].map((row) => {
+                  const claimed = Boolean(selfView.wallet.rewardFlags?.[row.key]);
+                  return (
+                    <div
+                      key={row.key}
+                      className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 ${
+                        claimed
+                          ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-100"
+                          : "border-white/10 bg-black/25 text-white/75"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-mono-code text-[11px] font-bold">
+                          {claimed ? "✓" : "○"}
+                        </span>
+                        {row.label}
+                      </span>
+                      <span className="font-mono-code text-[11px] font-bold text-[var(--accent-hex)]">
+                        {row.pts}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-white/60">
+                Spend {HEART_GIFT_COST} Candy Coins in Support Circle to gift an anonymous +1 Heart.
+              </p>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Anonymous Lifeline Received Notice */}
+      {selfView.wallet.pendingLifelineNotice && (
+        <div className="frost-card flex items-center justify-between gap-3 rounded-2xl border-emerald-400/45 bg-emerald-950/45 px-4 py-3 text-xs text-emerald-100">
+          <div className="flex items-center gap-2.5">
+            <Heart className="h-4 w-4 shrink-0 fill-rose-400 text-rose-400" />
+            <span className="font-semibold">
+              Someone in the circle gifted you +1 Heart!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissLifeline}
+            className="rounded-lg p-1 text-emerald-200/80 hover:bg-white/10 hover:text-white"
+            aria-label="Dismiss lifeline notice"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Top Grid: Ice-Break Gift Unwrap Reveal + Gift Progress + Whisper Q&A */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -871,7 +980,7 @@ export function ParticipantViewPanel({
                   {guessState.solved
                     ? `Solved! +${guessState.score} pts`
                     : outOfHearts
-                    ? "0 hearts left — you can't unlock clues or guess until you get a lifeline or gift unwrap day."
+                    ? "Out of hearts — ask a friend for a Mystery Lifeline (+1 Heart)."
                     : guessFeedback}
                 </div>
               )}
@@ -925,12 +1034,162 @@ export function ParticipantViewPanel({
           </div>
         </div>
 
-        {/* Group Accuracy Leaderboard */}
-        <div
-          data-snow-ledge="true"
-          data-snow-inset="14"
-          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4"
-        >
+        {/* Group Accuracy Leaderboard + Support Circle — Mystery Lifeline */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Support Circle — Mystery Lifeline */}
+          <div
+            data-snow-ledge="true"
+            data-snow-inset="14"
+            className="frost-card rounded-3xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HeartHandshake className="h-4 w-4 text-rose-400" />
+                <h3 className="text-base font-bold text-white">
+                  Support Circle — Mystery Lifeline
+                </h3>
+              </div>
+              <span className="font-mono-code text-[10px] text-amber-200">
+                {selfView.wallet.candyCoins} COINS · {MAX_GIFTS_SENT_PER_PLAYER - selfView.wallet.heartGiftsSent} LEFT
+              </span>
+            </div>
+
+            {lifelineFeedback && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                  lifelineFeedback.kind === "ok"
+                    ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                    : "border-rose-400/40 bg-rose-500/15 text-rose-200"
+                }`}
+              >
+                {lifelineFeedback.text}
+              </div>
+            )}
+
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {selfView.supportCircle
+                .filter((m) => m.id !== activeUserId)
+                .map((member) => {
+                  let blockReason: string | null = null;
+                  if (member.droppedOut) {
+                    blockReason = "Dropped";
+                  } else if (member.guessedCorrectly) {
+                    blockReason = "Solved";
+                  } else if (member.hearts >= MAX_HEARTS) {
+                    blockReason = "Full 3/3";
+                  } else if (selfView.wallet.giftedToIds.includes(member.id)) {
+                    blockReason = "Already gifted";
+                  } else if (selfView.wallet.heartGiftsSent >= MAX_GIFTS_SENT_PER_PLAYER) {
+                    blockReason = "Max 2 sent";
+                  } else if (member.heartGiftsReceived >= MAX_GIFTS_RECEIVED_PER_PLAYER) {
+                    blockReason = "Max 2 received";
+                  } else if (selfView.wallet.candyCoins < HEART_GIFT_COST) {
+                    blockReason = "Need 50 coins";
+                  }
+
+                  const isConfirming = confirmGiftTargetId === member.id;
+                  const isSending = giftingId === member.id;
+
+                  return (
+                    <div
+                      key={member.id}
+                      className="rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            {member.name}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-0.5">
+                              {[0, 1, 2].map((i) => (
+                                <Heart
+                                  key={i}
+                                  className={`h-3 w-3 ${
+                                    i < member.hearts
+                                      ? "fill-rose-500 text-rose-500"
+                                      : "text-white/20"
+                                  }`}
+                                />
+                              ))}
+                            </span>
+                            <span className="font-mono-code text-[10px] text-white/60">
+                              {member.hearts}/{MAX_HEARTS}
+                            </span>
+                          </div>
+                        </div>
+
+                        {blockReason ? (
+                          <span className="font-mono-code rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 text-[10px] font-semibold text-white/45">
+                            {blockReason}
+                          </span>
+                        ) : isConfirming ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={async () => {
+                                setGiftingId(member.id);
+                                setLifelineFeedback(null);
+                                try {
+                                  await onGiftHeart(member.id);
+                                  setConfirmGiftTargetId(null);
+                                  setLifelineFeedback({
+                                    kind: "ok",
+                                    text: `Sent an anonymous +1 Heart to ${member.name}!`,
+                                  });
+                                } catch (err) {
+                                  setLifelineFeedback({
+                                    kind: "err",
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Failed to gift heart.",
+                                  });
+                                } finally {
+                                  setGiftingId(null);
+                                }
+                              }}
+                              className="cta-primary rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-50"
+                            >
+                              {isSending ? "Sending..." : "Confirm anonymous gift?"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={() => setConfirmGiftTargetId(null)}
+                              className="frost-pill rounded-lg px-2 py-1 text-[11px] text-white/75 hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={giftingId !== null}
+                            onClick={() => {
+                              playFrostChime("click", soundEnabled);
+                              setLifelineFeedback(null);
+                              setConfirmGiftTargetId(member.id);
+                            }}
+                            className="rounded-xl border border-amber-400/45 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 transition hover:border-amber-300 hover:bg-amber-500/30 disabled:opacity-40"
+                          >
+                            Gift +1 Heart ({HEART_GIFT_COST} Candy Coins)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+
+          {/* Group Accuracy Leaderboard */}
+          <div
+            data-snow-ledge="true"
+            data-snow-inset="14"
+            className="frost-card rounded-3xl p-5 sm:p-6 space-y-4"
+          >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy className="h-4 w-4 text-[var(--accent-hex)]" />
@@ -972,6 +1231,7 @@ export function ParticipantViewPanel({
               </div>
             ))}
           </div>
+        </div>
         </div>
       </div>
     </div>

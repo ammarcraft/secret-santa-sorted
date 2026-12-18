@@ -1,4 +1,14 @@
 import { generateConstrainedDraw, isSingleHamiltonianCycle, repairDropout } from "./solver";
+import {
+  buildSupportCircle,
+  grantOneTimeReward,
+  hydrateParticipantEconomy,
+  hydrateRoomEconomy,
+  qualifiesForCluesReward,
+  qualifiesForVibeReward,
+  qualifiesForWishlistReward,
+  validateAndApplyHeartGift,
+} from "./economy";
 import type {
   AuditEvent,
   BlindRoomView,
@@ -52,7 +62,7 @@ function readLocalRoom(code: string): SecretRoomRecord | null {
     try {
       const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${normalized}`);
       if (raw) {
-        const parsed = JSON.parse(raw) as SecretRoomRecord;
+        const parsed = hydrateRoomEconomy(JSON.parse(raw) as SecretRoomRecord);
         memoryStore.set(normalized, parsed);
         return parsed;
       }
@@ -60,11 +70,14 @@ function readLocalRoom(code: string): SecretRoomRecord | null {
       // ignore storage errors
     }
   }
-  return memoryStore.get(normalized) ?? null;
+  const mem = memoryStore.get(normalized);
+  return mem ? hydrateRoomEconomy(mem) : null;
 }
 
 function writeLocalRoom(room: SecretRoomRecord): void {
   const normalized = room.code.trim().toUpperCase();
+  hydrateRoomEconomy(room);
+  room.version = (room.version ?? 0) + 1;
   memoryStore.set(normalized, room);
   if (typeof window !== "undefined") {
     try {
@@ -116,11 +129,24 @@ function buildLeaderboard(room: SecretRoomRecord): LeaderboardEntry[] {
     .sort((a, b) => b.score - a.score || a.cluesUsed - b.cluesUsed);
 }
 
+function sanitizePublicParticipant(p: Participant): Participant {
+  return {
+    id: p.id,
+    name: p.name,
+    handle: p.handle,
+    isHost: p.isHost,
+    status: p.status,
+    vibeTags: p.vibeTags,
+    wishlist: p.wishlist,
+  };
+}
+
 /**
  * Strict Blind Organizer projection.
- * NEVER returns raw `assignments` or `maskedAliasById` mapping to real participant IDs.
+ * NEVER returns raw `assignments`, `maskedAliasById`, or private wallet/giftedToIds fields.
  */
 export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
+  hydrateRoomEconomy(room);
   const hasDraw = Object.keys(room.assignments).length > 0;
   const maskedNodes = room.participants
     .filter((p) => p.status !== "DROPPED")
@@ -171,7 +197,7 @@ export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
     seatCapacity: maxPlayers,
     budget: room.budget,
     status,
-    participants: room.participants,
+    participants: room.participants.map(sanitizePublicParticipant),
     exclusions: room.exclusions,
     drawMeta: {
       hasDraw,
@@ -183,6 +209,7 @@ export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
     },
     auditTimeline: room.auditTimeline,
     leaderboard: buildLeaderboard(room),
+    supportCircle: buildSupportCircle(room),
     lastConflict: room.lastConflict,
   };
 }
@@ -191,8 +218,11 @@ export function projectParticipantSelfView(
   room: SecretRoomRecord,
   participantId: string
 ): ParticipantSelfView | null {
-  const participant = room.participants.find((p) => p.id === participantId);
-  if (!participant) return null;
+  hydrateRoomEconomy(room);
+  const rawParticipant = room.participants.find((p) => p.id === participantId);
+  if (!rawParticipant) return null;
+  const gs = room.guessByReceiver[participantId];
+  const hydrated = hydrateParticipantEconomy(rawParticipant, gs?.heartsLeft);
 
   const hasDraw = Object.keys(room.assignments).length > 0;
   const receiverId = room.assignments[participantId];
@@ -210,9 +240,9 @@ export function projectParticipantSelfView(
   const nonEmptyClues = incomingCluesRaw
     .map((c) => String(c ?? "").trim())
     .filter((c) => c.length > 0);
-  const rawGuessState: GuessState = room.guessByReceiver[participantId] ?? {
+  const rawGuessState: GuessState = gs ?? {
     unlockedCount: 0,
-    heartsLeft: 3,
+    heartsLeft: hydrated.hearts ?? 3,
     guesses: [],
     solved: false,
     failed: false,
@@ -220,15 +250,17 @@ export function projectParticipantSelfView(
   };
   const guessState: GuessState = {
     ...rawGuessState,
+    heartsLeft: hydrated.hearts ?? 3,
+    failed: (hydrated.hearts ?? 3) <= 0 && !rawGuessState.solved,
     unlockedCount: Math.min(rawGuessState.unlockedCount, nonEmptyClues.length),
   };
 
   return {
-    participant,
+    participant: sanitizePublicParticipant(hydrated),
     hasDraw,
     unwrapped: Boolean(room.unwrappedByGiver[participantId]),
     receiver:
-      receiver && participant.status !== "DROPPED"
+      receiver && hydrated.status !== "DROPPED"
         ? {
             id: receiver.id,
             name: receiver.name,
@@ -248,6 +280,16 @@ export function projectParticipantSelfView(
         .map((p) => ({ id: p.id, name: p.name })),
     },
     whisperFromSanta: pairKeyIn ? room.whispersByPair[pairKeyIn] ?? [] : [],
+    wallet: {
+      candyCoins: hydrated.candyCoins ?? 60,
+      rewardFlags: hydrated.rewardFlags ?? {},
+      heartGiftsSent: hydrated.heartGiftsSent ?? 0,
+      heartGiftsReceived: hydrated.heartGiftsReceived ?? 0,
+      giftedToIds: hydrated.giftedToIds ?? [],
+      unseenLifelines: hydrated.unseenLifelines ?? 0,
+      pendingLifelineNotice: Boolean(hydrated.pendingLifelineNotice),
+    },
+    supportCircle: buildSupportCircle(room),
   };
 }
 
@@ -425,6 +467,18 @@ export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
       "I'm inside this 6-friend circle.",
       "Look at who's in the room!",
     ];
+    p.candyCoins = 130; // 60 start + 25 wishlist + 15 vibe + 30 clues
+    p.rewardFlags = {
+      wishlist_saved: true,
+      vibe_saved: true,
+      clues_saved: true,
+    };
+    p.hearts = p.id === "p_kabir" ? 1 : p.id === "p_meera" ? 2 : 3;
+    p.heartGiftsSent = 0;
+    p.heartGiftsReceived = 0;
+    p.giftedToIds = [];
+    p.unseenLifelines = 0;
+    p.pendingLifelineNotice = false;
   }
 
   return {
@@ -433,6 +487,7 @@ export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
     exchangeDate: "DEC 25",
     maxPlayers: 6,
     seatCapacity: 6,
+    version: 0,
     budget: {
       preset: "campus",
       amountInr: 500,
@@ -456,7 +511,24 @@ export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
     },
     cluesByGiver,
     whispersByPair: {},
-    guessByReceiver: {},
+    guessByReceiver: {
+      p_kabir: {
+        unlockedCount: 1,
+        heartsLeft: 1,
+        guesses: [],
+        solved: false,
+        failed: false,
+        score: 0,
+      },
+      p_meera: {
+        unlockedCount: 1,
+        heartsLeft: 2,
+        guesses: [],
+        solved: false,
+        failed: false,
+        score: 0,
+      },
+    },
     auditTimeline: [
       {
         id: uid("evt"),
@@ -687,20 +759,21 @@ export const santaApi = {
       exchangeDate: "DEC 25",
       maxPlayers,
       seatCapacity: maxPlayers,
+      version: 0,
       budget: input.budget ?? {
         preset: "campus",
         amountInr: 500,
         includeShippingBuffer: false,
       },
       participants: [
-        {
+        hydrateParticipantEconomy({
           id: hostId,
           name: input.hostName.trim() || "Host",
           handle: input.hostHandle?.trim(),
           isHost: true,
           status: "READY",
           wishlist: [],
-        },
+        }),
       ],
       exclusions: [],
       assignments: {},
@@ -769,13 +842,15 @@ export const santaApi = {
     }
 
     const participantId = uid("p");
-    room.participants.push({
-      id: participantId,
-      name: trimmed,
-      handle: input.handle?.trim(),
-      status: "READY",
-      wishlist: [],
-    });
+    room.participants.push(
+      hydrateParticipantEconomy({
+        id: participantId,
+        name: trimmed,
+        handle: input.handle?.trim(),
+        status: "READY",
+        wishlist: [],
+      })
+    );
     appendAudit(room, "MEMBER_JOINED", `${trimmed} joined the circle.`);
     writeLocalRoom(room);
     return { room: projectBlindRoomView(room), participantId };
@@ -913,6 +988,9 @@ export const santaApi = {
     room.lastConflict = undefined;
     room.unwrappedByGiver = {};
     room.guessByReceiver = {};
+    for (const p of room.participants) {
+      p.hearts = 3;
+    }
 
     const count = Object.keys(res.assignments).length;
     appendAudit(
@@ -1005,11 +1083,23 @@ export const santaApi = {
     }
     const room = getOrSeedRoom(normalized);
     const p = room.participants.find((x) => x.id === participantId);
-    if (p) {
-      p.wishlist = wishlist;
-      writeLocalRoom(room);
-    }
-    return projectParticipantSelfView(room, participantId);
+    if (!p) return null;
+    p.wishlist = wishlist;
+    const reward = grantOneTimeReward(
+      p,
+      "wishlist_saved",
+      qualifiesForWishlistReward(wishlist)
+    );
+    writeLocalRoom(room);
+    const self = projectParticipantSelfView(room, participantId);
+    if (!self) return null;
+    return {
+      ...self,
+      candyCoins: self.wallet.candyCoins,
+      rewardGranted: reward.rewardGranted,
+      rewardAmount: reward.rewardAmount,
+      rewardFlags: self.wallet.rewardFlags,
+    };
   },
 
   async saveVibe(
@@ -1026,11 +1116,23 @@ export const santaApi = {
     }
     const room = getOrSeedRoom(normalized);
     const p = room.participants.find((x) => x.id === participantId);
-    if (p) {
-      p.vibeTags = vibeTags;
-      writeLocalRoom(room);
-    }
-    return projectParticipantSelfView(room, participantId);
+    if (!p) return null;
+    p.vibeTags = vibeTags;
+    const reward = grantOneTimeReward(
+      p,
+      "vibe_saved",
+      qualifiesForVibeReward(vibeTags)
+    );
+    writeLocalRoom(room);
+    const self = projectParticipantSelfView(room, participantId);
+    if (!self) return null;
+    return {
+      ...self,
+      candyCoins: self.wallet.candyCoins,
+      rewardGranted: reward.rewardGranted,
+      rewardAmount: reward.rewardAmount,
+      rewardFlags: self.wallet.rewardFlags,
+    };
   },
 
   async saveClues(
@@ -1046,9 +1148,25 @@ export const santaApi = {
       });
     }
     const room = getOrSeedRoom(normalized);
-    room.cluesByGiver[giverId] = clues.slice(0, 3);
+    const p = room.participants.find((x) => x.id === giverId);
+    if (!p) return null;
+    const nextClues = clues.slice(0, 3);
+    room.cluesByGiver[giverId] = nextClues;
+    const reward = grantOneTimeReward(
+      p,
+      "clues_saved",
+      qualifiesForCluesReward(nextClues)
+    );
     writeLocalRoom(room);
-    return projectParticipantSelfView(room, giverId);
+    const self = projectParticipantSelfView(room, giverId);
+    if (!self) return null;
+    return {
+      ...self,
+      candyCoins: self.wallet.candyCoins,
+      rewardGranted: reward.rewardGranted,
+      rewardAmount: reward.rewardAmount,
+      rewardFlags: self.wallet.rewardFlags,
+    };
   },
 
   async revealSelf(
@@ -1068,6 +1186,27 @@ export const santaApi = {
     return projectParticipantSelfView(room, giverId);
   },
 
+  async dismissLifelineNotice(
+    code: string,
+    participantId: string
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/reveal`, {
+        method: "POST",
+        body: JSON.stringify({ giverId: participantId, action: "dismiss-lifeline" }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const p = room.participants.find((x) => x.id === participantId);
+    if (p) {
+      p.unseenLifelines = 0;
+      p.pendingLifelineNotice = false;
+      writeLocalRoom(room);
+    }
+    return projectParticipantSelfView(room, participantId);
+  },
+
   async sendWhisper(
     code: string,
     participantId: string,
@@ -1082,6 +1221,8 @@ export const santaApi = {
       });
     }
     const room = getOrSeedRoom(normalized);
+    const p = room.participants.find((x) => x.id === participantId);
+    if (!p) return null;
     const trimmed = text.trim();
     if (!trimmed) return projectParticipantSelfView(room, participantId);
 
@@ -1099,6 +1240,9 @@ export const santaApi = {
       senderRole = "receiver";
     }
 
+    let reward: { rewardGranted?: ParticipantSelfView["rewardGranted"]; rewardAmount: number } = {
+      rewardAmount: 0,
+    };
     if (pairKey) {
       const list = room.whispersByPair[pairKey] ?? [];
       list.push({
@@ -1108,9 +1252,52 @@ export const santaApi = {
         createdAt: nowIso(),
       });
       room.whispersByPair[pairKey] = list;
+      reward = grantOneTimeReward(p, "whisper_sent", true);
       writeLocalRoom(room);
     }
-    return projectParticipantSelfView(room, participantId);
+    const self = projectParticipantSelfView(room, participantId);
+    if (!self) return null;
+    return {
+      ...self,
+      candyCoins: self.wallet.candyCoins,
+      rewardGranted: reward.rewardGranted,
+      rewardAmount: reward.rewardAmount,
+      rewardFlags: self.wallet.rewardFlags,
+    };
+  },
+
+  async giftHeart(
+    code: string,
+    senderId: string,
+    receiverId: string
+  ): Promise<{
+    ok: boolean;
+    self: ParticipantSelfView | null;
+    room: BlindRoomView;
+  }> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/gift-heart`, {
+        method: "POST",
+        body: JSON.stringify({ senderId, receiverId }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const res = validateAndApplyHeartGift(room, senderId, receiverId);
+    if (!res.ok) {
+      throw new ApiError(res.status, res.error);
+    }
+    appendAudit(
+      room,
+      "HEART_GIFTED",
+      "A mystery lifeline restored +1 heart in the circle."
+    );
+    writeLocalRoom(room);
+    return {
+      ok: true,
+      self: projectParticipantSelfView(room, senderId),
+      room: projectBlindRoomView(room),
+    };
   },
 
   async updateGiftStatus(
@@ -1213,6 +1400,10 @@ export const santaApi = {
     }
 
     room.guessByReceiver[receiverId] = state;
+    const recParticipant = room.participants.find((p) => p.id === receiverId);
+    if (recParticipant) {
+      recParticipant.hearts = state.heartsLeft;
+    }
     writeLocalRoom(room);
     return {
       self: projectParticipantSelfView(room, receiverId),

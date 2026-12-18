@@ -7,6 +7,10 @@ import {
   requireCode,
   withErrorHandling,
 } from "./lib/dynamo.mjs";
+import {
+  grantOneTimeReward,
+  qualifiesForWishlistReward,
+} from "./lib/economy.mjs";
 
 export const handler = withErrorHandling("SaveWishlist", async (event) => {
   const code = requireCode(event);
@@ -19,7 +23,22 @@ export const handler = withErrorHandling("SaveWishlist", async (event) => {
   );
   if (!participant) return json(404, { error: "Participant not found" });
 
-  participant.wishlist = Array.isArray(body.wishlist) ? body.wishlist : [];
+  const nextWishlist = Array.isArray(body.wishlist) ? body.wishlist : [];
+  participant.wishlist = nextWishlist;
+
+  const reward = grantOneTimeReward(
+    participant,
+    "wishlist_saved",
+    qualifiesForWishlistReward(nextWishlist)
+  );
+
   await putRoomItem(room);
-  return json(200, projectParticipantSelfView(room, body.participantId));
+  const self = projectParticipantSelfView(room, body.participantId);
+  return json(200, {
+    ...self,
+    candyCoins: self.wallet.candyCoins,
+    rewardGranted: reward.rewardGranted,
+    rewardAmount: reward.rewardAmount,
+    rewardFlags: self.wallet.rewardFlags,
+  });
 });

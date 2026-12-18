@@ -4,6 +4,12 @@ import {
   GetCommand,
   PutCommand,
 } from "@aws-sdk/lib-dynamodb";
+import {
+  buildSupportCircle,
+  hydrateParticipantEconomy,
+  hydrateRoomEconomy,
+  nonNegInt,
+} from "./economy.mjs";
 
 const client = new DynamoDBClient({});
 export const ddb = DynamoDBDocumentClient.from(client, {
@@ -131,12 +137,17 @@ export async function getRoomItem(code) {
       Key: { PK: `ROOM#${normalized}`, SK: "METADATA" },
     })
   );
-  return res.Item?.data ?? null;
+  const room = res.Item?.data ?? null;
+  if (!room) return null;
+  room.version = nonNegInt(res.Item?.version ?? room.version, 0);
+  return hydrateRoomEconomy(room);
 }
 
 export async function putRoomItem(room) {
   const normalized = room.code.trim().toUpperCase();
   const ttl = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 60; // 60 days
+  const nextVersion = nonNegInt(room.version, 0) + 1;
+  room.version = nextVersion;
   const sanitized = sanitizeForDynamo(room);
   await ddb.send(
     new PutCommand({
@@ -145,16 +156,62 @@ export async function putRoomItem(room) {
         PK: `ROOM#${normalized}`,
         SK: "METADATA",
         data: sanitized,
+        version: nextVersion,
         ttl,
       },
     })
   );
 }
 
+export async function putRoomItemWithVersion(room, expectedVersion) {
+  const normalized = room.code.trim().toUpperCase();
+  const ttl = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 60;
+  const nextVersion = expectedVersion + 1;
+  room.version = nextVersion;
+  const sanitized = sanitizeForDynamo(room);
+
+  const condition =
+    expectedVersion === 0
+      ? "attribute_not_exists(version) OR version = :expected"
+      : "version = :expected";
+
+  await ddb.send(
+    new PutCommand({
+      TableName: TABLE_NAME,
+      Item: {
+        PK: `ROOM#${normalized}`,
+        SK: "METADATA",
+        data: sanitized,
+        version: nextVersion,
+        ttl,
+      },
+      ConditionExpression: condition,
+      ExpressionAttributeValues: {
+        ":expected": expectedVersion,
+      },
+    })
+  );
+}
+
+function sanitizePublicParticipant(p) {
+  const out = {
+    id: p.id,
+    name: p.name,
+    status: p.status,
+    wishlist: p.wishlist || [],
+  };
+  if (p.handle !== undefined) out.handle = p.handle;
+  if (p.isHost !== undefined) out.isHost = p.isHost;
+  if (p.vibeTags !== undefined) out.vibeTags = p.vibeTags;
+  return out;
+}
+
 /**
- * Strict Blind Organizer projection: never returns raw giver->receiver assignments.
+ * Strict Blind Organizer projection: never returns raw giver->receiver assignments,
+ * never returns other participants' candyCoins, rewardFlags, or giftedToIds.
  */
 export function projectBlindRoomView(room) {
+  hydrateRoomEconomy(room);
   const hasDraw = Object.keys(room.assignments || {}).length > 0;
   const maskedNodes = (room.participants || [])
     .filter((p) => p.status !== "DROPPED")
@@ -200,7 +257,7 @@ export function projectBlindRoomView(room) {
     seatCapacity: maxPlayers,
     budget: room.budget,
     status,
-    participants: room.participants || [],
+    participants: (room.participants || []).map(sanitizePublicParticipant),
     exclusions: room.exclusions || [],
     drawMeta: {
       hasDraw,
@@ -216,7 +273,7 @@ export function projectBlindRoomView(room) {
       .map((p) => {
         const gs = room.guessByReceiver?.[p.id] || {
           unlockedCount: 0,
-          heartsLeft: 3,
+          heartsLeft: p.hearts ?? 3,
           solved: false,
           score: 0,
         };
@@ -225,18 +282,23 @@ export function projectBlindRoomView(room) {
           name: p.name,
           solved: Boolean(gs.solved),
           cluesUsed: gs.unlockedCount || 0,
-          heartsRemaining: gs.heartsLeft ?? 3,
+          heartsRemaining: gs.heartsLeft ?? p.hearts ?? 3,
           score: gs.score || 0,
         };
       })
       .sort((a, b) => b.score - a.score),
+    supportCircle: buildSupportCircle(room),
     lastConflict: room.lastConflict,
   };
 }
 
 export function projectParticipantSelfView(room, participantId) {
-  const participant = (room.participants || []).find((p) => p.id === participantId);
-  if (!participant) return null;
+  hydrateRoomEconomy(room);
+  const rawParticipant = (room.participants || []).find((p) => p.id === participantId);
+  if (!rawParticipant) return null;
+  const gs = room.guessByReceiver?.[participantId];
+  const hydrated = hydrateParticipantEconomy(rawParticipant, gs?.heartsLeft);
+
   const receiverId = room.assignments?.[participantId];
   const receiver = receiverId
     ? room.participants.find((p) => p.id === receiverId)
@@ -248,9 +310,9 @@ export function projectParticipantSelfView(room, participantId) {
   const nonEmptyClues = incomingCluesRaw
     .map((c) => String(c ?? "").trim())
     .filter((c) => c.length > 0);
-  const rawGuessState = room.guessByReceiver?.[participantId] || {
+  const rawGuessState = gs || {
     unlockedCount: 0,
-    heartsLeft: 3,
+    heartsLeft: hydrated.hearts,
     guesses: [],
     solved: false,
     failed: false,
@@ -258,15 +320,17 @@ export function projectParticipantSelfView(room, participantId) {
   };
   const guessState = {
     ...rawGuessState,
+    heartsLeft: hydrated.hearts,
+    failed: hydrated.hearts <= 0 && !rawGuessState.solved,
     unlockedCount: Math.min(rawGuessState.unlockedCount || 0, nonEmptyClues.length),
   };
 
   return {
-    participant,
+    participant: sanitizePublicParticipant(hydrated),
     hasDraw: Object.keys(room.assignments || {}).length > 0,
     unwrapped: Boolean(room.unwrappedByGiver?.[participantId]),
     receiver:
-      receiver && participant.status !== "DROPPED"
+      receiver && hydrated.status !== "DROPPED"
         ? {
             id: receiver.id,
             name: receiver.name,
@@ -290,5 +354,15 @@ export function projectParticipantSelfView(room, participantId) {
     whisperFromSanta: santaId
       ? room.whispersByPair?.[`${santaId}->${participantId}`] || []
       : [],
+    wallet: {
+      candyCoins: hydrated.candyCoins,
+      rewardFlags: hydrated.rewardFlags,
+      heartGiftsSent: hydrated.heartGiftsSent,
+      heartGiftsReceived: hydrated.heartGiftsReceived,
+      giftedToIds: hydrated.giftedToIds,
+      unseenLifelines: hydrated.unseenLifelines,
+      pendingLifelineNotice: hydrated.pendingLifelineNotice,
+    },
+    supportCircle: buildSupportCircle(room),
   };
 }

@@ -8,6 +8,7 @@ import {
   uid,
   withErrorHandling,
 } from "./lib/dynamo.mjs";
+import { grantOneTimeReward } from "./lib/economy.mjs";
 
 export const handler = withErrorHandling("WhisperQa", async (event) => {
   const code = requireCode(event);
@@ -17,6 +18,11 @@ export const handler = withErrorHandling("WhisperQa", async (event) => {
 
   const { participantId, channel, text } = body;
   if (!participantId) return json(400, { error: "participantId is required" });
+
+  const participant = (room.participants || []).find(
+    (p) => p.id === participantId
+  );
+  if (!participant) return json(404, { error: "Participant not found" });
 
   let pairKey = "";
   let senderRole = "santa";
@@ -31,6 +37,7 @@ export const handler = withErrorHandling("WhisperQa", async (event) => {
     senderRole = "receiver";
   }
 
+  let reward = { rewardAmount: 0 };
   if (pairKey && typeof text === "string" && text.trim()) {
     room.whispersByPair = room.whispersByPair || {};
     room.whispersByPair[pairKey] = room.whispersByPair[pairKey] || [];
@@ -40,8 +47,16 @@ export const handler = withErrorHandling("WhisperQa", async (event) => {
       text: text.trim(),
       createdAt: new Date().toISOString(),
     });
+    reward = grantOneTimeReward(participant, "whisper_sent", true);
     await putRoomItem(room);
   }
+
   const self = projectParticipantSelfView(room, participantId);
-  return self ? json(200, self) : json(404, { error: "Participant not found" });
+  return json(200, {
+    ...self,
+    candyCoins: self.wallet.candyCoins,
+    rewardGranted: reward.rewardGranted,
+    rewardAmount: reward.rewardAmount,
+    rewardFlags: self.wallet.rewardFlags,
+  });
 });

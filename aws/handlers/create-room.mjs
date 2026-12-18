@@ -7,6 +7,7 @@ import {
   uid,
   withErrorHandling,
 } from "./lib/dynamo.mjs";
+import { hydrateParticipantEconomy } from "./lib/economy.mjs";
 
 export const handler = withErrorHandling("CreateRoom", async (event) => {
   const body = parseBody(event);
@@ -24,13 +25,13 @@ export const handler = withErrorHandling("CreateRoom", async (event) => {
   const maxPlayers = clampMaxPlayers(rawMax, 6);
 
   const hostId = uid("p");
-  const hostParticipant = {
+  const hostParticipant = hydrateParticipantEconomy({
     id: hostId,
     name: (body.hostName || "Host").trim(),
     isHost: true,
     status: "READY",
     wishlist: [],
-  };
+  });
   if (typeof body.hostHandle === "string" && body.hostHandle.trim()) {
     hostParticipant.handle = body.hostHandle.trim();
   }
@@ -41,6 +42,7 @@ export const handler = withErrorHandling("CreateRoom", async (event) => {
     exchangeDate: "DEC 25",
     maxPlayers,
     seatCapacity: maxPlayers,
+    version: 0,
     budget: body.budget || {
       preset: "campus",
       amountInr: 500,
