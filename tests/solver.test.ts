@@ -281,6 +281,42 @@ describe("Secret Santa Constrained Solver", () => {
     ).rejects.toThrow(ApiError);
   });
 
+  it.each([3, 5, 6, 12])(
+    "prefers a single Hamiltonian cycle (no 2-cycles) for N=%i",
+    (count) => {
+      const participants = makeParticipants(
+        Array.from({ length: count }, (_, i) => `Member_${i + 1}`)
+      );
+      const res = generateConstrainedDraw(participants, []);
+      expect(res.ok).toBe(true);
+      expect(res.isHamiltonianCycle).toBe(true);
+      expect(isSingleHamiltonianCycle(res.assignments!)).toBe(true);
+      // Verify no mutual 2-cycles A <-> B
+      for (const [a, b] of Object.entries(res.assignments!)) {
+        expect(res.assignments![b]).not.toBe(a);
+      }
+      assertValidDerangement(res.assignments!, participants, []);
+    }
+  );
+
+  it("falls back to multi-cycle derangement cover only when exclusions forbid a single cycle", () => {
+    const participants = makeParticipants(["A", "B", "C", "D", "E"]);
+    // Disconnect {p1, p2, p3} from {p4, p5} -> only a 3 + 2 derangement cover is possible
+    const exclusions: ExclusionRule[] = [
+      { id: "x1", fromId: "p1", toId: "p4", direction: "mutual" },
+      { id: "x2", fromId: "p1", toId: "p5", direction: "mutual" },
+      { id: "x3", fromId: "p2", toId: "p4", direction: "mutual" },
+      { id: "x4", fromId: "p2", toId: "p5", direction: "mutual" },
+      { id: "x5", fromId: "p3", toId: "p4", direction: "mutual" },
+      { id: "x6", fromId: "p3", toId: "p5", direction: "mutual" },
+    ];
+    const res = generateConstrainedDraw(participants, exclusions);
+    expect(res.ok).toBe(true);
+    expect(res.isHamiltonianCycle).toBe(false);
+    expect(isSingleHamiltonianCycle(res.assignments!)).toBe(false);
+    assertValidDerangement(res.assignments!, participants, exclusions);
+  });
+
   it("unlocks clues one-by-one, persists state, and locks at 0 hearts", async () => {
     await santaApi.launchDemoRoom();
     const initial = await santaApi.getParticipantSelfView("DEMO-26", "p_aarav");
