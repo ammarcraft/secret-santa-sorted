@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import {
+  generateConstrainedDraw,
+  isSingleHamiltonianCycle,
+  repairDropout,
+} from "../src/lib/solver";
+import type { AssignmentMap, ExclusionRule, Participant } from "../src/lib/types";
+
+function makeParticipants(names: string[]): Participant[] {
+  return names.map((name, idx) => ({
+    id: `p${idx + 1}`,
+    name,
+    isHost: idx === 0,
+    status: "READY",
+    wishlist: [],
+  }));
+}
+
+function assertValidDerangement(
+  assignments: AssignmentMap,
+  participants: Participant[],
+  exclusions: ExclusionRule[]
+) {
+  const active = participants.filter((p) => p.status !== "DROPPED");
+  const activeIds = new Set(active.map((p) => p.id));
+
+  expect(Object.keys(assignments).sort()).toEqual([...activeIds].sort());
+
+  const receivers = new Set(Object.values(assignments));
+  expect(receivers.size).toBe(active.length);
+
+  for (const [giver, receiver] of Object.entries(assignments)) {
+    expect(activeIds.has(giver)).toBe(true);
+    expect(activeIds.has(receiver)).toBe(true);
+    expect(giver).not.toBe(receiver);
+
+    for (const rule of exclusions) {
+      if (rule.fromId === giver && rule.toId === receiver) {
+        throw new Error(`Violated exclusion ${rule.fromId} -> ${rule.toId}`);
+      }
+      if (rule.direction === "mutual" && rule.toId === giver && rule.fromId === receiver) {
+        throw new Error(`Violated mutual exclusion ${rule.toId} <-> ${rule.fromId}`);
+      }
+    }
+  }
+}
+
+describe("Secret Santa Constrained Solver", () => {
+  it("generates a valid Hamiltonian cycle draw for normal participants", () => {
+    const participants = makeParticipants([
+      "Aarav",
+      "Diya",
+      "Kabir",
+      "Meera",
+      "Rohan",
+      "Zoya",
+    ]);
+    const res = generateConstrainedDraw(participants, []);
+    expect(res.ok).toBe(true);
+    expect(res.assignments).toBeDefined();
+    expect(res.isHamiltonianCycle).toBe(true);
+    assertValidDerangement(res.assignments!, participants, []);
+    expect(isSingleHamiltonianCycle(res.assignments!)).toBe(true);
+  });
+
+  it("respects both mutual and directed exclusion rules", () => {
+    const participants = makeParticipants(["Alice", "Bob", "Charlie", "Diana", "Evan"]);
+    const exclusions: ExclusionRule[] = [
+      { id: "e1", fromId: "p1", toId: "p2", direction: "mutual", label: "Couples" },
+      { id: "e2", fromId: "p3", toId: "p4", direction: "directed", label: "Last Year" },
+      { id: "e3", fromId: "p3", toId: "p5", direction: "directed", label: "Last Year" },
+      { id: "e4", fromId: "p3", toId: "p1", direction: "directed", label: "Roommates" },
+    ];
+
+    // Charlie (p3) can ONLY give to Bob (p2) due to directed rules, while others must respect all rules
+    for (let i = 0; i < 10; i++) {
+      const res = generateConstrainedDraw(participants, exclusions);
+      expect(res.ok).toBe(true);
+      expect(res.assignments!.p3).toBe("p2");
+      assertValidDerangement(res.assignments!, participants, exclusions);
+    }
+  });
+
+  it("returns a structured conflict report on impossible rules without throwing", () => {
+    const participants = makeParticipants(["Aarav", "Diya", "Kabir", "Meera"]);
+    // Aarav cannot give to anyone
+    const exclusions: ExclusionRule[] = [
+      { id: "e1", fromId: "p1", toId: "p2", direction: "directed", label: "Roommates" },
+      { id: "e2", fromId: "p1", toId: "p3", direction: "directed", label: "Couples" },
+      { id: "e3", fromId: "p1", toId: "p4", direction: "directed", label: "Last Year" },
+    ];
+
+    const res = generateConstrainedDraw(participants, exclusions);
+    expect(res.ok).toBe(false);
+    expect(res.conflict).toBeDefined();
+    expect(res.conflict!.bottlenecks.some((b) => b.participantId === "p1")).toBe(true);
+    expect(res.conflict!.blockingRules.length).toBe(3);
+
+    // Also test Hall's Theorem bottleneck (2 people both only allowed to give to 1 person)
+    const hallExclusions: ExclusionRule[] = [
+      { id: "h1", fromId: "p1", toId: "p2", direction: "directed" },
+      { id: "h2", fromId: "p1", toId: "p3", direction: "directed" },
+      { id: "h3", fromId: "p2", toId: "p1", direction: "directed" },
+      { id: "h4", fromId: "p2", toId: "p3", direction: "directed" },
+    ];
+    const hallRes = generateConstrainedDraw(participants, hallExclusions);
+    expect(hallRes.ok).toBe(false);
+    expect(hallRes.conflict).toBeDefined();
+    expect(hallRes.conflict!.bottlenecks.length).toBeGreaterThan(0);
+  });
+
+  it("performs O(1) surgical splice dropout when spliced edge is allowed", () => {
+    const participants = makeParticipants([
+      "Aarav",
+      "Diya",
+      "Kabir",
+      "Meera",
+      "Rohan",
+      "Zoya",
+    ]);
+    const current: AssignmentMap = {
+      p1: "p2",
+      p2: "p3",
+      p3: "p4",
+      p4: "p5",
+      p5: "p6",
+      p6: "p1",
+    };
+
+    const repair = repairDropout(current, "p3", participants, []);
+    expect(repair.ok).toBe(true);
+    expect(repair.method).toBe("splice");
+    expect(repair.changedCount).toBe(1);
+    expect(repair.unaffectedCount).toBe(4);
+    expect(repair.nextAssignments).toEqual({
+      p1: "p2",
+      p2: "p4",
+      p4: "p5",
+      p5: "p6",
+      p6: "p1",
+    });
+
+    // Zero pair leakage in auditSummary
+    for (const p of participants) {
+      expect(repair.auditSummary).not.toContain(p.name);
+      expect(repair.auditSummary).not.toContain(p.id);
+    }
+  });
+
+  it("falls back to minimum-perturbation local repair when splice is blocked", () => {
+    const participants = makeParticipants(["Aarav", "Diya", "Kabir", "Meera", "Rohan"]);
+    const current: AssignmentMap = {
+      p1: "p2",
+      p2: "p3",
+      p3: "p4",
+      p4: "p5",
+      p5: "p1",
+    };
+    // Dropping p3 would splice p2 -> p4, which is explicitly excluded!
+    const exclusions: ExclusionRule[] = [
+      { id: "e1", fromId: "p2", toId: "p4", direction: "mutual", label: "Roommates" },
+    ];
+
+    const repair = repairDropout(current, "p3", participants, exclusions);
+    expect(repair.ok).toBe(true);
+    expect(repair.method).toBe("min-perturbation");
+    expect(repair.changedCount).toBe(2);
+    expect(repair.unaffectedCount).toBe(2);
+
+    const remaining = participants.filter((p) => p.id !== "p3");
+    assertValidDerangement(repair.nextAssignments!, remaining, exclusions);
+
+    for (const p of participants) {
+      expect(repair.auditSummary).not.toContain(p.name);
+    }
+  });
+
+  it("handles consecutive double dropouts cleanly without breaking constraints", () => {
+    const participants = makeParticipants([
+      "Aarav",
+      "Diya",
+      "Kabir",
+      "Meera",
+      "Rohan",
+      "Zoya",
+    ]);
+    const exclusions: ExclusionRule[] = [
+      { id: "e1", fromId: "p1", toId: "p3", direction: "mutual", label: "Couples" },
+      { id: "e2", fromId: "p2", toId: "p5", direction: "directed", label: "Last Year" },
+    ];
+
+    const draw = generateConstrainedDraw(participants, exclusions);
+    expect(draw.ok).toBe(true);
+
+    // First dropout: p2
+    const firstRepair = repairDropout(draw.assignments!, "p2", participants, exclusions);
+    expect(firstRepair.ok).toBe(true);
+    const afterFirst = participants.map((p) =>
+      p.id === "p2" ? { ...p, status: "DROPPED" as const } : p
+    );
+    assertValidDerangement(firstRepair.nextAssignments!, afterFirst, exclusions);
+
+    // Second consecutive dropout: p4
+    const secondRepair = repairDropout(
+      firstRepair.nextAssignments!,
+      "p4",
+      afterFirst,
+      exclusions
+    );
+    expect(secondRepair.ok).toBe(true);
+    const afterSecond = afterFirst.map((p) =>
+      p.id === "p4" ? { ...p, status: "DROPPED" as const } : p
+    );
+    assertValidDerangement(secondRepair.nextAssignments!, afterSecond, exclusions);
+  });
+});

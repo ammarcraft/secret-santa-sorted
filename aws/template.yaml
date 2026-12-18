@@ -1,0 +1,267 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Secret Santa, Sorted — Zero-leak blind draw, dropout cycle repair,
+  and festive game API (HTTP API Gateway + Lambda Node.js 20 + DynamoDB single-table).
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 10
+    MemorySize: 256
+    Architectures:
+      - arm64
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref SecretSantaTable
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+
+Resources:
+  SecretSantaHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+
+  SecretSantaTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  CreateRoomFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: create-room.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms
+            Method: POST
+
+  JoinRoomFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: join-room.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/join
+            Method: POST
+
+  BlindRoomViewFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: blind-room-view.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/blind
+            Method: GET
+
+  SaveWishlistFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: save-wishlist.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/wishlist
+            Method: PUT
+
+  SaveVibeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: save-vibe.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/vibe
+            Method: PUT
+
+  SaveCluesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: save-clues.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/clues
+            Method: PUT
+
+  RunDrawFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: run-draw.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/draw
+            Method: POST
+
+  DropoutRepairFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: dropout-repair.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/dropout
+            Method: POST
+
+  RevealSelfFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: reveal-self.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        GetSelf:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/self/{participantId}
+            Method: GET
+        Reveal:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/reveal
+            Method: POST
+
+  WhisperQaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: whisper-qa.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/whisper
+            Method: POST
+
+  UpdateGiftStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: update-gift-status.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/gift-status
+            Method: PUT
+
+  GuessSantaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: guess-santa.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/guess-santa
+            Method: POST
+
+Outputs:
+  ApiUrl:
+    Description: HTTP API endpoint URL (set as NEXT_PUBLIC_API_URL in Next.js)
+    Value: !Sub "https://${SecretSantaHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  TableName:
+    Description: DynamoDB single-table name
+    Value: !Ref SecretSantaTable

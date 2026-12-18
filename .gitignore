@@ -78,6 +78,13 @@ web_modules/
 .next
 out
 
+# AWS SAM & serverless build artifacts
+.aws-sam/
+aws/.aws-sam/
+samconfig.toml
+packaged.yaml
+*.zip
+
 # Nuxt.js build / generate output
 .nuxt
 dist

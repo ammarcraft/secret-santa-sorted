@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+:root {
+  --canvas-bg: #1A0508;
+  --orb-1: #7D1826;
+  --orb-2: #B91C1C;
+  --orb-3: #E11D48;
+  --glass-bg: rgba(255, 240, 242, 0.08);
+  --glass-bg-strong: rgba(255, 240, 242, 0.13);
+  --glass-blur: 20px;
+  --glass-border: rgba(255, 241, 242, 0.22);
+  --glass-highlight: rgba(255, 255, 255, 0.24);
+  --cta-from: #DC2626;
+  --cta-to: #991B1B;
+  --cta-shadow: rgba(220, 38, 38, 0.42);
+  --accent-hex: #F59E0B;
+  --secondary-accent-hex: #FB7185;
+  --status-active: #059669;
+  --status-waiting: #F59E0B;
+  --status-conflict: #E11D48;
+  --text-primary: #FFFFFF;
+  --text-secondary: #FFE4E6;
+  --snow-color: rgba(255, 245, 247, 0.92);
+  --snow-caps-display: block;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  transition: background-color 0.35s ease, color 0.25s ease;
+}
+
+.font-display {
+  font-family: var(--font-display), Impact, sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+}
+
+.frost-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 54px rgba(0, 0, 0, 0.42);
+}
+
+.frost-pill {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.frost-input {
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.frost-input:focus {
+  outline: none;
+  border-color: var(--accent-hex);
+  background: rgba(0, 0, 0, 0.36);
+}
+
+.cta-primary {
+  background: linear-gradient(135deg, var(--cta-from), var(--cta-to));
+  color: #ffffff;
+  box-shadow: 0 10px 28px var(--cta-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.2s ease;
+}
+
+.cta-primary:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.cta-primary:active {
+  transform: translateY(0);
+}
+
+.pixel-snow-cap-wrap {
+  display: var(--snow-caps-display);
+}
+
+@keyframes edgePulse {
+  0% {
+    stroke-dashoffset: 44;
+    filter: drop-shadow(0 0 6px var(--accent-hex));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px var(--accent-hex));
+  }
+  100% {
+    stroke-dashoffset: 0;
+    filter: drop-shadow(0 0 6px var(--accent-hex));
+  }
+}
+
+.animate-repaired-edge {
+  stroke-dasharray: 10 5;
+  animation: edgePulse 1.4s linear infinite;
+}
+
+@keyframes iceShatter {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+    filter: blur(0px);
+  }
+  40% {
+    transform: scale(1.04) rotate(-1deg);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+    filter: blur(8px);
+  }
+}
+
+.animate-ice-shatter {
+  animation: iceShatter 0.45s ease-out forwards;
+}
+
+@keyframes orbFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -14px, 0) scale(1.05);
+  }
+}
+
+.ambient-orb {
+  animation: orbFloat 16s ease-in-out infinite;
+}

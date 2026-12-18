@@ -1,0 +1,1027 @@
+import { generateConstrainedDraw, isSingleHamiltonianCycle, repairDropout } from "./solver";
+import type {
+  AuditEvent,
+  BlindRoomView,
+  BudgetConfig,
+  ConflictReport,
+  ExclusionRule,
+  GiftStatus,
+  GuessState,
+  LeaderboardEntry,
+  MaskedEdge,
+  Participant,
+  ParticipantSelfView,
+  SecretRoomRecord,
+  VibeTags,
+  WhisperMessage,
+  WishlistItem,
+} from "./types";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "";
+const STORAGE_PREFIX = "sss_room_v1_";
+const memoryStore = new Map<string, SecretRoomRecord>();
+
+function uid(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function readLocalRoom(code: string): SecretRoomRecord | null {
+  const normalized = code.trim().toUpperCase();
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${normalized}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SecretRoomRecord;
+        memoryStore.set(normalized, parsed);
+        return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return memoryStore.get(normalized) ?? null;
+}
+
+function writeLocalRoom(room: SecretRoomRecord): void {
+  const normalized = room.code.trim().toUpperCase();
+  memoryStore.set(normalized, room);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        `${STORAGE_PREFIX}${normalized}`,
+        JSON.stringify(room)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+function generateMaskedAliases(participants: Participant[]): Record<string, string> {
+  const active = participants.filter((p) => p.status !== "DROPPED");
+  const indices = active.map((_, i) => i + 1);
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
+  const map: Record<string, string> = {};
+  active.forEach((p, idx) => {
+    map[p.id] = `P${indices[idx]}`;
+  });
+  return map;
+}
+
+function buildLeaderboard(room: SecretRoomRecord): LeaderboardEntry[] {
+  return room.participants
+    .filter((p) => p.status !== "DROPPED")
+    .map((p) => {
+      const gs = room.guessByReceiver[p.id] ?? {
+        unlockedCount: 0,
+        heartsLeft: 3,
+        guesses: [],
+        solved: false,
+        failed: false,
+        score: 0,
+      };
+      return {
+        participantId: p.id,
+        name: p.name,
+        solved: gs.solved,
+        cluesUsed: gs.unlockedCount,
+        heartsRemaining: gs.heartsLeft,
+        score: gs.score,
+      };
+    })
+    .sort((a, b) => b.score - a.score || a.cluesUsed - b.cluesUsed);
+}
+
+/**
+ * Strict Blind Organizer projection.
+ * NEVER returns raw `assignments` or `maskedAliasById` mapping to real participant IDs.
+ */
+export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
+  const hasDraw = Object.keys(room.assignments).length > 0;
+  const maskedNodes = room.participants
+    .filter((p) => p.status !== "DROPPED")
+    .map((p) => ({
+      maskedId: room.maskedAliasById[p.id] ?? "P?",
+      active: true,
+    }))
+    .sort((a, b) => {
+      const na = parseInt(a.maskedId.slice(1), 10) || 0;
+      const nb = parseInt(b.maskedId.slice(1), 10) || 0;
+      return na - nb;
+    });
+
+  const maskedEdges: MaskedEdge[] = hasDraw
+    ? Object.entries(room.assignments)
+        .map(([giverId, receiverId]) => {
+          const fromMasked = room.maskedAliasById[giverId];
+          const toMasked = room.maskedAliasById[receiverId];
+          if (!fromMasked || !toMasked) return null;
+          const repairKind = room.repairedEdgeKeys[`${giverId}->${receiverId}`];
+          return {
+            fromMasked,
+            toMasked,
+            repaired: Boolean(repairKind),
+            kind: repairKind,
+          } as MaskedEdge;
+        })
+        .filter((e): e is MaskedEdge => e !== null)
+    : [];
+
+  const status: BlindRoomView["status"] = room.lastConflict
+    ? "CONFLICT"
+    : hasDraw
+    ? "DRAW_ACTIVE"
+    : "WAITING";
+
+  return {
+    code: room.code,
+    title: room.title,
+    exchangeDate: room.exchangeDate,
+    seatCapacity: room.seatCapacity,
+    budget: room.budget,
+    status,
+    participants: room.participants,
+    exclusions: room.exclusions,
+    drawMeta: {
+      hasDraw,
+      isHamiltonianCycle: room.isHamiltonianCycle,
+      drawnAt: room.drawnAt,
+      maskedNodes,
+      maskedEdges,
+      lastRepairStats: room.lastRepairStats,
+    },
+    auditTimeline: room.auditTimeline,
+    leaderboard: buildLeaderboard(room),
+    lastConflict: room.lastConflict,
+  };
+}
+
+export function projectParticipantSelfView(
+  room: SecretRoomRecord,
+  participantId: string
+): ParticipantSelfView | null {
+  const participant = room.participants.find((p) => p.id === participantId);
+  if (!participant) return null;
+
+  const hasDraw = Object.keys(room.assignments).length > 0;
+  const receiverId = room.assignments[participantId];
+  const receiver = receiverId
+    ? room.participants.find((p) => p.id === receiverId)
+    : undefined;
+
+  const pairKeyOut = receiverId ? `${participantId}->${receiverId}` : "";
+  const santaId = Object.keys(room.assignments).find(
+    (g) => room.assignments[g] === participantId
+  );
+  const pairKeyIn = santaId ? `${santaId}->${participantId}` : "";
+
+  const incomingCluesRaw = santaId ? room.cluesByGiver[santaId] ?? [] : [];
+  const guessState: GuessState = room.guessByReceiver[participantId] ?? {
+    unlockedCount: 0,
+    heartsLeft: 3,
+    guesses: [],
+    solved: false,
+    failed: false,
+    score: 0,
+  };
+
+  return {
+    participant,
+    hasDraw,
+    unwrapped: Boolean(room.unwrappedByGiver[participantId]),
+    receiver:
+      receiver && participant.status !== "DROPPED"
+        ? {
+            id: receiver.id,
+            name: receiver.name,
+            vibeTags: receiver.vibeTags,
+            wishlist: receiver.wishlist,
+          }
+        : undefined,
+    giftStatus: room.giftStatusByGiver[participantId] ?? "CLAIMED",
+    cluesWrittenForReceiver: room.cluesByGiver[participantId] ?? ["", "", ""],
+    whisperToReceiver: pairKeyOut ? room.whispersByPair[pairKeyOut] ?? [] : [],
+    incomingSantaClues: {
+      unlockedClues: incomingCluesRaw.slice(0, guessState.unlockedCount),
+      totalClues: incomingCluesRaw.filter((c) => c.trim().length > 0).length,
+      guessState,
+      candidates: room.participants
+        .filter((p) => p.id !== participantId && p.status !== "DROPPED")
+        .map((p) => ({ id: p.id, name: p.name })),
+    },
+    whisperFromSanta: pairKeyIn ? room.whispersByPair[pairKeyIn] ?? [] : [],
+  };
+}
+
+export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
+  const participants: Participant[] = [
+    {
+      id: "p_aarav",
+      name: "Aarav",
+      handle: "@aarav.k",
+      isHost: true,
+      status: "READY",
+      vibeTags: { cozyVsTech: "Tech", funnyVsUseful: "Useful", sweetVsPractical: "Practical" },
+      wishlist: [
+        {
+          id: "w1",
+          title: "Keychron Coiled USB-C Cable",
+          url: "https://amazon.in",
+          priceInr: 499,
+          priority: true,
+        },
+        {
+          id: "w2",
+          title: "Blue Tokai Attikan Roast",
+          url: "https://bluetokaicoffee.com",
+          priceInr: 480,
+          priority: false,
+        },
+      ],
+    },
+    {
+      id: "p_diya",
+      name: "Diya",
+      handle: "@diya.m",
+      status: "READY",
+      vibeTags: { cozyVsTech: "Cozy", funnyVsUseful: "Useful", sweetVsPractical: "Sweet" },
+      wishlist: [
+        {
+          id: "w3",
+          title: "Ceramic Matcha Whisk Set",
+          url: "https://amazon.in",
+          priceInr: 520,
+          priority: true,
+        },
+      ],
+    },
+    {
+      id: "p_kabir",
+      name: "Kabir",
+      handle: "@kabir.s",
+      status: "READY",
+      vibeTags: { cozyVsTech: "Tech", funnyVsUseful: "Funny", sweetVsPractical: "Practical" },
+      wishlist: [
+        {
+          id: "w4",
+          title: "Desk Cable Organizer Dock",
+          url: "https://flipkart.com",
+          priceInr: 449,
+          priority: true,
+        },
+      ],
+    },
+    {
+      id: "p_meera",
+      name: "Meera",
+      handle: "@meera.r",
+      status: "READY",
+      vibeTags: { cozyVsTech: "Cozy", funnyVsUseful: "Funny", sweetVsPractical: "Sweet" },
+      wishlist: [
+        {
+          id: "w5",
+          title: "Mulled Spice Scented Candle",
+          url: "https://nykaa.com",
+          priceInr: 490,
+          priority: true,
+        },
+      ],
+    },
+    {
+      id: "p_rohan",
+      name: "Rohan",
+      handle: "@rohan.v",
+      status: "READY",
+      vibeTags: { cozyVsTech: "Tech", funnyVsUseful: "Useful", sweetVsPractical: "Practical" },
+      wishlist: [
+        {
+          id: "w6",
+          title: "Anker Braided MagSafe Stand",
+          url: "https://amazon.in",
+          priceInr: 550,
+          priority: true,
+        },
+      ],
+    },
+    {
+      id: "p_zoya",
+      name: "Zoya",
+      handle: "@zoya.n",
+      status: "READY",
+      vibeTags: { cozyVsTech: "Cozy", funnyVsUseful: "Useful", sweetVsPractical: "Sweet" },
+      wishlist: [
+        {
+          id: "w7",
+          title: "Lindt Sea Salt Dark Truffles",
+          url: "https://blinkit.com",
+          priceInr: 475,
+          priority: true,
+        },
+      ],
+    },
+  ];
+
+  const exclusions: ExclusionRule[] = [
+    {
+      id: "ex_1",
+      fromId: "p_aarav",
+      toId: "p_diya",
+      direction: "mutual",
+      label: "Roommates",
+    },
+    {
+      id: "ex_2",
+      fromId: "p_kabir",
+      toId: "p_meera",
+      direction: "mutual",
+      label: "Couples",
+    },
+    {
+      id: "ex_3",
+      fromId: "p_rohan",
+      toId: "p_zoya",
+      direction: "directed",
+      label: "Last Year",
+    },
+  ];
+
+  const draw = generateConstrainedDraw(participants, exclusions);
+  const assignments = draw.assignments ?? {};
+  const cluesByGiver: Record<string, string[]> = {};
+  const defaultCluesByName: Record<string, string[]> = {
+    Aarav: [
+      "I always show up to calls with a mechanical keyboard.",
+      "My wishlist has dark roast coffee from Chikmagalur.",
+      "I created this room.",
+    ],
+    Diya: [
+      "I prefer cozy ceramic mugs over tech gadgets.",
+      "I live in the same flat as the room host.",
+      "My initials come right after C.",
+    ],
+    Kabir: [
+      "My desk setup is strictly cable-managed.",
+      "I lean funny + practical on vibe checks.",
+      "I cannot draw Meera this year.",
+    ],
+    Meera: [
+      "Scented candles are top of my wishlist.",
+      "I picked Cozy + Funny + Sweet.",
+      "My name starts with M.",
+    ],
+    Rohan: [
+      "I'm team MagSafe accessories.",
+      "Last year I gifted Zoya.",
+      "My handle ends in .v",
+    ],
+    Zoya: [
+      "Dark chocolate truffles never miss for me.",
+      "I'm the final seat in the 6-friend circle.",
+      "My name starts with the last letter of the alphabet.",
+    ],
+  };
+
+  for (const p of participants) {
+    cluesByGiver[p.id] = defaultCluesByName[p.name] ?? [
+      "Check my vibe tags for a hint.",
+      "I'm inside this 6-friend circle.",
+      "Look at who's in the room!",
+    ];
+  }
+
+  return {
+    code: code.toUpperCase(),
+    title: "Winter Hostel & Campus Crew",
+    exchangeDate: "DEC 25",
+    seatCapacity: 6,
+    budget: {
+      preset: "campus",
+      amountInr: 500,
+      includeShippingBuffer: true,
+    },
+    participants,
+    exclusions,
+    assignments,
+    isHamiltonianCycle: Boolean(draw.isHamiltonianCycle),
+    drawnAt: nowIso(),
+    maskedAliasById: generateMaskedAliases(participants),
+    repairedEdgeKeys: {},
+    unwrappedByGiver: {},
+    giftStatusByGiver: {
+      p_aarav: "CLAIMED",
+      p_diya: "ORDERED",
+      p_kabir: "CLAIMED",
+      p_meera: "SHIPPED",
+      p_rohan: "CLAIMED",
+      p_zoya: "CLAIMED",
+    },
+    cluesByGiver,
+    whispersByPair: {},
+    guessByReceiver: {},
+    auditTimeline: [
+      {
+        id: uid("evt"),
+        timestamp: nowIso(),
+        type: "ROOM_CREATED",
+        message: "Room initialized with ₹500 budget (+ ₹100 shipping buffer).",
+      },
+      {
+        id: uid("evt"),
+        timestamp: nowIso(),
+        type: "EXCLUSION_UPDATED",
+        message: "3 exclusion constraints active (Roommates, Couples, Last Year).",
+      },
+      {
+        id: uid("evt"),
+        timestamp: nowIso(),
+        type: "DRAW_RUN",
+        message:
+          "Blind draw executed: 6-node Hamiltonian cycle locked with zero pair leakage.",
+      },
+    ],
+  };
+}
+
+async function remoteFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `API error ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+function appendAudit(
+  room: SecretRoomRecord,
+  type: AuditEvent["type"],
+  message: string
+) {
+  room.auditTimeline = [
+    {
+      id: uid("evt"),
+      timestamp: nowIso(),
+      type,
+      message,
+    },
+    ...room.auditTimeline,
+  ].slice(0, 25);
+}
+
+function getOrSeedRoom(code: string): SecretRoomRecord {
+  const normalized = code.trim().toUpperCase();
+  const existing = readLocalRoom(normalized);
+  if (existing) return existing;
+  const seeded = createDemoRoomRecord(normalized);
+  writeLocalRoom(seeded);
+  return seeded;
+}
+
+export const santaApi = {
+  isRemote: Boolean(API_BASE),
+
+  async launchDemoRoom(): Promise<BlindRoomView> {
+    const demoCode = "DEMO-26";
+    if (API_BASE) {
+      return remoteFetch<BlindRoomView>(`/rooms/${demoCode}/blind`);
+    }
+    const fresh = createDemoRoomRecord(demoCode);
+    writeLocalRoom(fresh);
+    return projectBlindRoomView(fresh);
+  },
+
+  async createRoom(input: {
+    code?: string;
+    title: string;
+    hostName: string;
+    hostHandle?: string;
+    seatCapacity?: number;
+    budget?: BudgetConfig;
+  }): Promise<{ room: BlindRoomView; hostId: string }> {
+    const code = (
+      input.code?.trim() ||
+      `SANTA-${Math.floor(10 + Math.random() * 89)}`
+    ).toUpperCase();
+
+    if (API_BASE) {
+      return remoteFetch<{ room: BlindRoomView; hostId: string }>("/rooms", {
+        method: "POST",
+        body: JSON.stringify({ ...input, code }),
+      });
+    }
+
+    const hostId = uid("p");
+    const room: SecretRoomRecord = {
+      code,
+      title: input.title.trim() || "Secret Santa Circle",
+      exchangeDate: "DEC 25",
+      seatCapacity: input.seatCapacity ?? 6,
+      budget: input.budget ?? {
+        preset: "campus",
+        amountInr: 500,
+        includeShippingBuffer: false,
+      },
+      participants: [
+        {
+          id: hostId,
+          name: input.hostName.trim() || "Host",
+          handle: input.hostHandle?.trim(),
+          isHost: true,
+          status: "READY",
+          wishlist: [],
+        },
+      ],
+      exclusions: [],
+      assignments: {},
+      isHamiltonianCycle: false,
+      maskedAliasById: {},
+      repairedEdgeKeys: {},
+      unwrappedByGiver: {},
+      giftStatusByGiver: {},
+      cluesByGiver: {},
+      whispersByPair: {},
+      guessByReceiver: {},
+      auditTimeline: [
+        {
+          id: uid("evt"),
+          timestamp: nowIso(),
+          type: "ROOM_CREATED",
+          message: `Room ${code} created by ${input.hostName.trim() || "Host"}.`,
+        },
+      ],
+    };
+    writeLocalRoom(room);
+    return { room: projectBlindRoomView(room), hostId };
+  },
+
+  async joinRoom(
+    code: string,
+    input: { name: string; handle?: string }
+  ): Promise<{ room: BlindRoomView; participantId: string }> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<{ room: BlindRoomView; participantId: string }>(
+        `/rooms/${normalized}/join`,
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        }
+      );
+    }
+
+    const room = getOrSeedRoom(normalized);
+    const trimmed = input.name.trim();
+    const existing = room.participants.find(
+      (p) => p.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      if (input.handle) existing.handle = input.handle;
+      writeLocalRoom(room);
+      return { room: projectBlindRoomView(room), participantId: existing.id };
+    }
+
+    const participantId = uid("p");
+    room.participants.push({
+      id: participantId,
+      name: trimmed,
+      handle: input.handle?.trim(),
+      status: "READY",
+      wishlist: [],
+    });
+    if (room.participants.length > room.seatCapacity) {
+      room.seatCapacity = room.participants.length;
+    }
+    appendAudit(room, "MEMBER_JOINED", `${trimmed} joined the circle.`);
+    writeLocalRoom(room);
+    return { room: projectBlindRoomView(room), participantId };
+  },
+
+  async getBlindRoomView(code: string): Promise<BlindRoomView> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<BlindRoomView>(`/rooms/${normalized}/blind`);
+    }
+    const room = getOrSeedRoom(normalized);
+    return projectBlindRoomView(room);
+  },
+
+  async getParticipantSelfView(
+    code: string,
+    participantId: string
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<ParticipantSelfView>(
+        `/rooms/${normalized}/self/${participantId}`
+      );
+    }
+    const room = getOrSeedRoom(normalized);
+    return projectParticipantSelfView(room, participantId);
+  },
+
+  async updateRoomBudget(
+    code: string,
+    budget: BudgetConfig,
+    title?: string
+  ): Promise<BlindRoomView> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<BlindRoomView>(`/rooms/${normalized}/budget`, {
+        method: "PUT",
+        body: JSON.stringify({ budget, title }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    room.budget = budget;
+    if (title !== undefined && title.trim()) {
+      room.title = title.trim();
+    }
+    writeLocalRoom(room);
+    return projectBlindRoomView(room);
+  },
+
+  async addExclusion(
+    code: string,
+    rule: Omit<ExclusionRule, "id">
+  ): Promise<BlindRoomView> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<BlindRoomView>(`/rooms/${normalized}/exclusions`, {
+        method: "POST",
+        body: JSON.stringify(rule),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const exists = room.exclusions.some(
+      (e) =>
+        (e.fromId === rule.fromId && e.toId === rule.toId) ||
+        (rule.direction === "mutual" &&
+          e.fromId === rule.toId &&
+          e.toId === rule.fromId)
+    );
+    if (!exists && rule.fromId !== rule.toId) {
+      room.exclusions.push({ ...rule, id: uid("ex") });
+      room.lastConflict = undefined;
+      appendAudit(
+        room,
+        "EXCLUSION_UPDATED",
+        `Exclusion rule added (${rule.label || rule.direction}).`
+      );
+      writeLocalRoom(room);
+    }
+    return projectBlindRoomView(room);
+  },
+
+  async removeExclusion(code: string, ruleId: string): Promise<BlindRoomView> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch<BlindRoomView>(
+        `/rooms/${normalized}/exclusions/${ruleId}`,
+        { method: "DELETE" }
+      );
+    }
+    const room = getOrSeedRoom(normalized);
+    room.exclusions = room.exclusions.filter((e) => e.id !== ruleId);
+    room.lastConflict = undefined;
+    appendAudit(room, "EXCLUSION_UPDATED", "Exclusion rule removed.");
+    writeLocalRoom(room);
+    return projectBlindRoomView(room);
+  },
+
+  async runDraw(
+    code: string
+  ): Promise<{ room: BlindRoomView; ok: boolean; conflict?: ConflictReport }> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/draw`, { method: "POST" });
+    }
+    const room = getOrSeedRoom(normalized);
+    const res = generateConstrainedDraw(room.participants, room.exclusions);
+    if (!res.ok || !res.assignments) {
+      room.lastConflict = res.conflict;
+      appendAudit(
+        room,
+        "DRAW_RUN",
+        `Draw blocked: ${res.conflict?.summary ?? "Exclusion conflict"}`
+      );
+      writeLocalRoom(room);
+      return { room: projectBlindRoomView(room), ok: false, conflict: res.conflict };
+    }
+
+    room.assignments = res.assignments;
+    room.isHamiltonianCycle = Boolean(res.isHamiltonianCycle);
+    room.drawnAt = nowIso();
+    room.maskedAliasById = generateMaskedAliases(room.participants);
+    room.repairedEdgeKeys = {};
+    room.lastRepairStats = undefined;
+    room.lastConflict = undefined;
+    room.unwrappedByGiver = {};
+    room.guessByReceiver = {};
+
+    const count = Object.keys(res.assignments).length;
+    appendAudit(
+      room,
+      "DRAW_RUN",
+      `Blind draw locked for ${count} participants (${
+        res.isHamiltonianCycle ? "single Hamiltonian cycle" : "multi-cycle derangement"
+      }).`
+    );
+    writeLocalRoom(room);
+    return { room: projectBlindRoomView(room), ok: true };
+  },
+
+  async repairRoomDropout(
+    code: string,
+    droppedId: string
+  ): Promise<{ room: BlindRoomView; ok: boolean; summary: string }> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/dropout`, {
+        method: "POST",
+        body: JSON.stringify({ droppedId }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const dropped = room.participants.find((p) => p.id === droppedId);
+    if (!dropped) {
+      return {
+        room: projectBlindRoomView(room),
+        ok: false,
+        summary: "Participant not found.",
+      };
+    }
+
+    const repair = repairDropout(
+      room.assignments,
+      droppedId,
+      room.participants,
+      room.exclusions
+    );
+
+    if (!repair.ok || !repair.nextAssignments) {
+      room.lastConflict = repair.conflict;
+      appendAudit(room, "DROPOUT_REPAIRED", repair.auditSummary);
+      writeLocalRoom(room);
+      return {
+        room: projectBlindRoomView(room),
+        ok: false,
+        summary: repair.auditSummary,
+      };
+    }
+
+    dropped.status = "DROPPED";
+    room.assignments = repair.nextAssignments;
+    room.isHamiltonianCycle = isSingleHamiltonianCycle(repair.nextAssignments);
+    delete room.maskedAliasById[droppedId];
+
+    const repairedMap: Record<string, "spliced" | "rerouted"> = {};
+    for (const edge of repair.repairedEdges) {
+      repairedMap[`${edge.giverId}->${edge.newReceiverId}`] = edge.kind;
+    }
+    room.repairedEdgeKeys = repairedMap;
+    room.lastRepairStats = {
+      changedCount: repair.changedCount,
+      unaffectedCount: repair.unaffectedCount,
+      method: repair.method ?? "splice",
+      summary: repair.auditSummary,
+    };
+    room.lastConflict = undefined;
+    appendAudit(room, "DROPOUT_REPAIRED", repair.auditSummary);
+    writeLocalRoom(room);
+    return {
+      room: projectBlindRoomView(room),
+      ok: true,
+      summary: repair.auditSummary,
+    };
+  },
+
+  async saveWishlist(
+    code: string,
+    participantId: string,
+    wishlist: WishlistItem[]
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/wishlist`, {
+        method: "PUT",
+        body: JSON.stringify({ participantId, wishlist }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const p = room.participants.find((x) => x.id === participantId);
+    if (p) {
+      p.wishlist = wishlist;
+      writeLocalRoom(room);
+    }
+    return projectParticipantSelfView(room, participantId);
+  },
+
+  async saveVibe(
+    code: string,
+    participantId: string,
+    vibeTags: VibeTags
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/vibe`, {
+        method: "PUT",
+        body: JSON.stringify({ participantId, vibeTags }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const p = room.participants.find((x) => x.id === participantId);
+    if (p) {
+      p.vibeTags = vibeTags;
+      writeLocalRoom(room);
+    }
+    return projectParticipantSelfView(room, participantId);
+  },
+
+  async saveClues(
+    code: string,
+    giverId: string,
+    clues: string[]
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/clues`, {
+        method: "PUT",
+        body: JSON.stringify({ giverId, clues }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    room.cluesByGiver[giverId] = clues.slice(0, 3);
+    writeLocalRoom(room);
+    return projectParticipantSelfView(room, giverId);
+  },
+
+  async revealSelf(
+    code: string,
+    giverId: string
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/reveal`, {
+        method: "POST",
+        body: JSON.stringify({ giverId }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    room.unwrappedByGiver[giverId] = true;
+    writeLocalRoom(room);
+    return projectParticipantSelfView(room, giverId);
+  },
+
+  async sendWhisper(
+    code: string,
+    participantId: string,
+    channel: "toReceiver" | "toSanta",
+    text: string
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/whisper`, {
+        method: "POST",
+        body: JSON.stringify({ participantId, channel, text }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const trimmed = text.trim();
+    if (!trimmed) return projectParticipantSelfView(room, participantId);
+
+    let pairKey = "";
+    let senderRole: WhisperMessage["senderRole"] = "santa";
+    if (channel === "toReceiver") {
+      const recId = room.assignments[participantId];
+      if (recId) pairKey = `${participantId}->${recId}`;
+      senderRole = "santa";
+    } else {
+      const santaId = Object.keys(room.assignments).find(
+        (g) => room.assignments[g] === participantId
+      );
+      if (santaId) pairKey = `${santaId}->${participantId}`;
+      senderRole = "receiver";
+    }
+
+    if (pairKey) {
+      const list = room.whispersByPair[pairKey] ?? [];
+      list.push({
+        id: uid("msg"),
+        senderRole,
+        text: trimmed,
+        createdAt: nowIso(),
+      });
+      room.whispersByPair[pairKey] = list;
+      writeLocalRoom(room);
+    }
+    return projectParticipantSelfView(room, participantId);
+  },
+
+  async updateGiftStatus(
+    code: string,
+    giverId: string,
+    status: GiftStatus
+  ): Promise<ParticipantSelfView | null> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/gift-status`, {
+        method: "PUT",
+        body: JSON.stringify({ giverId, status }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    room.giftStatusByGiver[giverId] = status;
+    appendAudit(room, "GIFT_UPDATED", `A gift status moved to ${status.replace("_", " ")}.`);
+    writeLocalRoom(room);
+    return projectParticipantSelfView(room, giverId);
+  },
+
+  async guessSanta(
+    code: string,
+    receiverId: string,
+    action: "unlock" | "guess",
+    guessedGiverId?: string
+  ): Promise<{
+    self: ParticipantSelfView | null;
+    correct?: boolean;
+    room: BlindRoomView;
+  }> {
+    const normalized = code.trim().toUpperCase();
+    if (API_BASE) {
+      return remoteFetch(`/rooms/${normalized}/guess-santa`, {
+        method: "POST",
+        body: JSON.stringify({ receiverId, action, guessedGiverId }),
+      });
+    }
+    const room = getOrSeedRoom(normalized);
+    const santaId = Object.keys(room.assignments).find(
+      (g) => room.assignments[g] === receiverId
+    );
+    const state: GuessState = room.guessByReceiver[receiverId] ?? {
+      unlockedCount: 0,
+      heartsLeft: 3,
+      guesses: [],
+      solved: false,
+      failed: false,
+      score: 0,
+    };
+
+    let correct: boolean | undefined;
+
+    if (action === "unlock" && !state.solved && !state.failed) {
+      state.unlockedCount = Math.min(3, state.unlockedCount + 1);
+    } else if (
+      action === "guess" &&
+      guessedGiverId &&
+      !state.solved &&
+      !state.failed &&
+      santaId
+    ) {
+      if (!state.guesses.includes(guessedGiverId)) {
+        state.guesses.push(guessedGiverId);
+      }
+      if (guessedGiverId === santaId) {
+        correct = true;
+        state.solved = true;
+        // Higher score for fewer clues used and more hearts left
+        state.score = Math.max(
+          100,
+          400 - state.unlockedCount * 60 + state.heartsLeft * 50
+        );
+        const pName =
+          room.participants.find((p) => p.id === receiverId)?.name ?? "Someone";
+        appendAudit(
+          room,
+          "SANTA_GUESSED",
+          `${pName} guessed their Santa correctly (+${state.score} pts).`
+        );
+      } else {
+        correct = false;
+        state.heartsLeft = Math.max(0, state.heartsLeft - 1);
+        if (state.heartsLeft === 0) {
+          state.failed = true;
+        }
+      }
+    }
+
+    room.guessByReceiver[receiverId] = state;
+    writeLocalRoom(room);
+    return {
+      self: projectParticipantSelfView(room, receiverId),
+      correct,
+      room: projectBlindRoomView(room),
+    };
+  },
+};
