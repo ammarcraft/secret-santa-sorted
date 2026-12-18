@@ -21,6 +21,14 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "";
 const STORAGE_PREFIX = "sss_room_v1_";
 const memoryStore = new Map<string, SecretRoomRecord>();
 
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -457,11 +465,106 @@ async function remoteFetch<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
+  const text = await res.text();
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `API error ${res.status}`);
+    let message = text || `API error ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string; message?: string };
+      message = parsed.error || parsed.message || message;
+    } catch {
+      // keep raw text
+    }
+    throw new ApiError(res.status, message);
   }
-  return (await res.json()) as T;
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+async function seedRemoteDemoRoom(demoCode = "DEMO-26"): Promise<BlindRoomView> {
+  const seed = createDemoRoomRecord(demoCode);
+  const host = seed.participants[0];
+
+  const created = await remoteFetch<{ room: BlindRoomView; hostId: string }>(
+    "/rooms",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        code: demoCode,
+        title: seed.title,
+        hostName: host.name,
+        hostHandle: host.handle,
+        seatCapacity: seed.seatCapacity,
+        budget: seed.budget,
+      }),
+    }
+  );
+
+  const idBySeedId = new Map<string, string>();
+  idBySeedId.set(host.id, created.hostId);
+
+  for (const p of seed.participants.slice(1)) {
+    const joined = await remoteFetch<{
+      room: BlindRoomView;
+      participantId: string;
+    }>(`/rooms/${demoCode}/join`, {
+      method: "POST",
+      body: JSON.stringify({ name: p.name, handle: p.handle }),
+    });
+    idBySeedId.set(p.id, joined.participantId);
+  }
+
+  for (const ex of seed.exclusions) {
+    const fromId = idBySeedId.get(ex.fromId);
+    const toId = idBySeedId.get(ex.toId);
+    if (!fromId || !toId) continue;
+    await remoteFetch<BlindRoomView>(`/rooms/${demoCode}/exclusions`, {
+      method: "POST",
+      body: JSON.stringify({
+        fromId,
+        toId,
+        direction: ex.direction,
+        label: ex.label,
+      }),
+    });
+  }
+
+  await Promise.all(
+    seed.participants.map(async (p) => {
+      const realId = idBySeedId.get(p.id);
+      if (!realId) return;
+      if (p.vibeTags) {
+        await remoteFetch(`/rooms/${demoCode}/vibe`, {
+          method: "PUT",
+          body: JSON.stringify({ participantId: realId, vibeTags: p.vibeTags }),
+        });
+      }
+      if (p.wishlist.length > 0) {
+        await remoteFetch(`/rooms/${demoCode}/wishlist`, {
+          method: "PUT",
+          body: JSON.stringify({ participantId: realId, wishlist: p.wishlist }),
+        });
+      }
+      const clues = seed.cluesByGiver[p.id];
+      if (clues) {
+        await remoteFetch(`/rooms/${demoCode}/clues`, {
+          method: "PUT",
+          body: JSON.stringify({ giverId: realId, clues }),
+        });
+      }
+      const status = seed.giftStatusByGiver[p.id];
+      if (status && status !== "CLAIMED") {
+        await remoteFetch(`/rooms/${demoCode}/gift-status`, {
+          method: "PUT",
+          body: JSON.stringify({ giverId: realId, status }),
+        });
+      }
+    })
+  );
+
+  const drawRes = await remoteFetch<{ room: BlindRoomView; ok: boolean }>(
+    `/rooms/${demoCode}/draw`,
+    { method: "POST" }
+  );
+  return drawRes.room;
 }
 
 function appendAudit(
@@ -495,7 +598,19 @@ export const santaApi = {
   async launchDemoRoom(): Promise<BlindRoomView> {
     const demoCode = "DEMO-26";
     if (API_BASE) {
-      return remoteFetch<BlindRoomView>(`/rooms/${demoCode}/blind`);
+      try {
+        const existing = await remoteFetch<BlindRoomView>(
+          `/rooms/${demoCode}/blind`
+        );
+        if (existing.participants.length >= 6 && existing.drawMeta.hasDraw) {
+          return existing;
+        }
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) {
+          throw err;
+        }
+      }
+      return seedRemoteDemoRoom(demoCode);
     }
     const fresh = createDemoRoomRecord(demoCode);
     writeLocalRoom(fresh);
@@ -611,7 +726,18 @@ export const santaApi = {
   async getBlindRoomView(code: string): Promise<BlindRoomView> {
     const normalized = code.trim().toUpperCase();
     if (API_BASE) {
-      return remoteFetch<BlindRoomView>(`/rooms/${normalized}/blind`);
+      try {
+        return await remoteFetch<BlindRoomView>(`/rooms/${normalized}/blind`);
+      } catch (err) {
+        if (
+          normalized === "DEMO-26" &&
+          err instanceof ApiError &&
+          err.status === 404
+        ) {
+          return seedRemoteDemoRoom(normalized);
+        }
+        throw err;
+      }
     }
     const room = getOrSeedRoom(normalized);
     return projectBlindRoomView(room);

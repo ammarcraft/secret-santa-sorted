@@ -1,11 +1,24 @@
-import { getRoomItem, json, projectBlindRoomView, putRoomItem, uid } from "./lib/dynamo.mjs";
-import { repairDropout } from "./lib/solver.mjs";
+import {
+  getRoomItem,
+  json,
+  parseBody,
+  projectBlindRoomView,
+  putRoomItem,
+  requireCode,
+  uid,
+  withErrorHandling,
+} from "./lib/dynamo.mjs";
+import { isSingleHamiltonianCycle, repairDropout } from "./lib/solver.mjs";
 
-export const handler = async (event) => {
-  const code = event.pathParameters?.code;
-  const body = JSON.parse(event.body || "{}");
+export const handler = withErrorHandling("DropoutRepair", async (event) => {
+  const code = requireCode(event);
+  const body = parseBody(event);
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
+
+  room.participants = room.participants || [];
+  room.exclusions = room.exclusions || [];
+  room.auditTimeline = room.auditTimeline || [];
 
   const dropped = room.participants.find((p) => p.id === body.droppedId);
   if (!dropped) return json(404, { error: "Participant not found" });
@@ -17,14 +30,23 @@ export const handler = async (event) => {
     room.exclusions
   );
   if (!repair.ok) {
-    room.lastConflict = repair.conflict;
+    if (repair.conflict) {
+      room.lastConflict = repair.conflict;
+    }
     await putRoomItem(room);
-    return json(200, { room: projectBlindRoomView(room), ok: false, summary: repair.auditSummary });
+    return json(200, {
+      room: projectBlindRoomView(room),
+      ok: false,
+      summary: repair.auditSummary,
+    });
   }
 
   dropped.status = "DROPPED";
   room.assignments = repair.nextAssignments;
-  delete room.maskedAliasById?.[body.droppedId];
+  room.isHamiltonianCycle = isSingleHamiltonianCycle(repair.nextAssignments);
+  if (room.maskedAliasById) {
+    delete room.maskedAliasById[body.droppedId];
+  }
   room.repairedEdgeKeys = {};
   for (const edge of repair.repairedEdges) {
     room.repairedEdgeKeys[`${edge.giverId}->${edge.newReceiverId}`] = edge.kind;
@@ -32,9 +54,10 @@ export const handler = async (event) => {
   room.lastRepairStats = {
     changedCount: repair.changedCount,
     unaffectedCount: repair.unaffectedCount,
-    method: repair.method,
+    method: repair.method || "splice",
     summary: repair.auditSummary,
   };
+  delete room.lastConflict;
   room.auditTimeline.unshift({
     id: uid("evt"),
     timestamp: new Date().toISOString(),
@@ -42,5 +65,9 @@ export const handler = async (event) => {
     message: repair.auditSummary,
   });
   await putRoomItem(room);
-  return json(200, { room: projectBlindRoomView(room), ok: true, summary: repair.auditSummary });
-};
+  return json(200, {
+    room: projectBlindRoomView(room),
+    ok: true,
+    summary: repair.auditSummary,
+  });
+});

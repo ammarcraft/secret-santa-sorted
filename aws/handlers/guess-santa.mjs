@@ -1,23 +1,29 @@
 import {
   getRoomItem,
   json,
+  parseBody,
   projectBlindRoomView,
   projectParticipantSelfView,
   putRoomItem,
+  requireCode,
   uid,
+  withErrorHandling,
 } from "./lib/dynamo.mjs";
 
-export const handler = async (event) => {
-  const code = event.pathParameters?.code;
-  const body = JSON.parse(event.body || "{}");
+export const handler = withErrorHandling("GuessSanta", async (event) => {
+  const code = requireCode(event);
+  const body = parseBody(event);
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
 
   const { receiverId, action, guessedGiverId } = body;
+  if (!receiverId) return json(400, { error: "receiverId is required" });
+
   const santaId = Object.keys(room.assignments || {}).find(
     (g) => room.assignments[g] === receiverId
   );
   room.guessByReceiver = room.guessByReceiver || {};
+  room.auditTimeline = room.auditTimeline || [];
   const state = room.guessByReceiver[receiverId] || {
     unlockedCount: 0,
     heartsLeft: 3,
@@ -30,12 +36,21 @@ export const handler = async (event) => {
   let correct;
   if (action === "unlock" && !state.solved && !state.failed) {
     state.unlockedCount = Math.min(3, state.unlockedCount + 1);
-  } else if (action === "guess" && guessedGiverId && !state.solved && !state.failed && santaId) {
+  } else if (
+    action === "guess" &&
+    guessedGiverId &&
+    !state.solved &&
+    !state.failed &&
+    santaId
+  ) {
     if (!state.guesses.includes(guessedGiverId)) state.guesses.push(guessedGiverId);
     if (guessedGiverId === santaId) {
       correct = true;
       state.solved = true;
-      state.score = Math.max(100, 400 - state.unlockedCount * 60 + state.heartsLeft * 50);
+      state.score = Math.max(
+        100,
+        400 - state.unlockedCount * 60 + state.heartsLeft * 50
+      );
       room.auditTimeline.unshift({
         id: uid("evt"),
         timestamp: new Date().toISOString(),
@@ -51,9 +66,11 @@ export const handler = async (event) => {
 
   room.guessByReceiver[receiverId] = state;
   await putRoomItem(room);
-  return json(200, {
+
+  const payload = {
     self: projectParticipantSelfView(room, receiverId),
-    correct,
     room: projectBlindRoomView(room),
-  });
-};
+  };
+  if (correct !== undefined) payload.correct = correct;
+  return json(200, payload);
+});

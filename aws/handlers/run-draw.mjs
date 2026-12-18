@@ -1,10 +1,22 @@
-import { getRoomItem, json, projectBlindRoomView, putRoomItem, uid } from "./lib/dynamo.mjs";
+import {
+  getRoomItem,
+  json,
+  projectBlindRoomView,
+  putRoomItem,
+  requireCode,
+  uid,
+  withErrorHandling,
+} from "./lib/dynamo.mjs";
 import { generateConstrainedDraw } from "./lib/solver.mjs";
 
-export const handler = async (event) => {
-  const code = event.pathParameters?.code;
+export const handler = withErrorHandling("RunDraw", async (event) => {
+  const code = requireCode(event);
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
+
+  room.participants = room.participants || [];
+  room.exclusions = room.exclusions || [];
+  room.auditTimeline = room.auditTimeline || [];
 
   const res = generateConstrainedDraw(room.participants, room.exclusions);
   if (!res.ok) {
@@ -16,7 +28,11 @@ export const handler = async (event) => {
       message: `Draw blocked: ${res.conflict.summary}`,
     });
     await putRoomItem(room);
-    return json(200, { room: projectBlindRoomView(room), ok: false, conflict: res.conflict });
+    return json(200, {
+      room: projectBlindRoomView(room),
+      ok: false,
+      conflict: res.conflict,
+    });
   }
 
   const active = room.participants.filter((p) => p.status !== "DROPPED");
@@ -27,12 +43,14 @@ export const handler = async (event) => {
   });
 
   room.assignments = res.assignments;
-  room.isHamiltonianCycle = res.isHamiltonianCycle;
+  room.isHamiltonianCycle = Boolean(res.isHamiltonianCycle);
   room.drawnAt = new Date().toISOString();
   room.maskedAliasById = maskedAliasById;
   room.repairedEdgeKeys = {};
-  room.lastRepairStats = undefined;
-  room.lastConflict = undefined;
+  delete room.lastRepairStats;
+  delete room.lastConflict;
+  room.unwrappedByGiver = {};
+  room.guessByReceiver = {};
   room.auditTimeline.unshift({
     id: uid("evt"),
     timestamp: new Date().toISOString(),
@@ -41,4 +59,4 @@ export const handler = async (event) => {
   });
   await putRoomItem(room);
   return json(200, { room: projectBlindRoomView(room), ok: true });
-};
+});

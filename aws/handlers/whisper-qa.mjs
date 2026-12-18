@@ -1,12 +1,23 @@
-import { getRoomItem, json, projectParticipantSelfView, putRoomItem, uid } from "./lib/dynamo.mjs";
+import {
+  getRoomItem,
+  json,
+  parseBody,
+  projectParticipantSelfView,
+  putRoomItem,
+  requireCode,
+  uid,
+  withErrorHandling,
+} from "./lib/dynamo.mjs";
 
-export const handler = async (event) => {
-  const code = event.pathParameters?.code;
-  const body = JSON.parse(event.body || "{}");
+export const handler = withErrorHandling("WhisperQa", async (event) => {
+  const code = requireCode(event);
+  const body = parseBody(event);
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
 
   const { participantId, channel, text } = body;
+  if (!participantId) return json(400, { error: "participantId is required" });
+
   let pairKey = "";
   let senderRole = "santa";
   if (channel === "toReceiver") {
@@ -20,7 +31,7 @@ export const handler = async (event) => {
     senderRole = "receiver";
   }
 
-  if (pairKey && text?.trim()) {
+  if (pairKey && typeof text === "string" && text.trim()) {
     room.whispersByPair = room.whispersByPair || {};
     room.whispersByPair[pairKey] = room.whispersByPair[pairKey] || [];
     room.whispersByPair[pairKey].push({
@@ -31,5 +42,6 @@ export const handler = async (event) => {
     });
     await putRoomItem(room);
   }
-  return json(200, projectParticipantSelfView(room, participantId));
-};
+  const self = projectParticipantSelfView(room, participantId);
+  return self ? json(200, self) : json(404, { error: "Participant not found" });
+});

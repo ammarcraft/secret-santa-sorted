@@ -6,17 +6,108 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 const client = new DynamoDBClient({});
-export const ddb = DynamoDBDocumentClient.from(client);
+export const ddb = DynamoDBDocumentClient.from(client, {
+  marshallOptions: {
+    removeUndefinedValues: true,
+    convertEmptyValues: false,
+  },
+  unmarshallOptions: {
+    wrapNumbers: false,
+  },
+});
+
 export const TABLE_NAME = process.env.TABLE_NAME;
+
+export function corsHeaders() {
+  return {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": process.env.ALLOWED_ORIGIN || "*",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+  };
+}
 
 export function json(statusCode, body) {
   return {
     statusCode,
-    headers: {
-      "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": process.env.ALLOWED_ORIGIN || "*",
-    },
+    headers: corsHeaders(),
     body: JSON.stringify(body),
+  };
+}
+
+export class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+export function parseBody(event) {
+  if (!event || event.body == null || event.body === "") {
+    return {};
+  }
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body, "base64").toString("utf8")
+    : event.body;
+
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, "Invalid JSON request body");
+  }
+}
+
+export function requireCode(event) {
+  const code = String(event?.pathParameters?.code || "").trim().toUpperCase();
+  if (!code) {
+    throw new HttpError(400, "Room code path parameter is required");
+  }
+  return code;
+}
+
+/**
+ * Recursively strips undefined object properties and undefined array entries
+ * before writing to DynamoDB so marshalling never fails on nested items.
+ */
+export function sanitizeForDynamo(value) {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizeForDynamo(item))
+      .filter((item) => item !== undefined);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    const cleaned = sanitizeForDynamo(v);
+    if (cleaned !== undefined) {
+      out[k] = cleaned;
+    }
+  }
+  return out;
+}
+
+export function withErrorHandling(name, fn) {
+  return async (event) => {
+    try {
+      if (!TABLE_NAME) {
+        throw new Error("TABLE_NAME environment variable is not configured");
+      }
+      return await fn(event);
+    } catch (err) {
+      const status = err instanceof HttpError ? err.statusCode : 500;
+      console.error(`[${name}] Handler error:`, {
+        message: err?.message,
+        name: err?.name,
+        stack: err?.stack,
+        path: event?.rawPath || event?.pathParameters,
+      });
+      return json(status, {
+        error: err?.message || "Internal server error",
+      });
+    }
   };
 }
 
@@ -38,13 +129,14 @@ export async function getRoomItem(code) {
 export async function putRoomItem(room) {
   const normalized = room.code.trim().toUpperCase();
   const ttl = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 60; // 60 days
+  const sanitized = sanitizeForDynamo(room);
   await ddb.send(
     new PutCommand({
       TableName: TABLE_NAME,
       Item: {
         PK: `ROOM#${normalized}`,
         SK: "METADATA",
-        data: room,
+        data: sanitized,
         ttl,
       },
     })
@@ -71,7 +163,9 @@ export function projectBlindRoomView(room) {
           const toMasked = room.maskedAliasById?.[receiverId];
           if (!fromMasked || !toMasked) return null;
           const kind = room.repairedEdgeKeys?.[`${giverId}->${receiverId}`];
-          return { fromMasked, toMasked, repaired: Boolean(kind), kind };
+          const edge = { fromMasked, toMasked, repaired: Boolean(kind) };
+          if (kind) edge.kind = kind;
+          return edge;
         })
         .filter(Boolean)
     : [];
@@ -89,8 +183,8 @@ export function projectBlindRoomView(room) {
     seatCapacity: room.seatCapacity,
     budget: room.budget,
     status,
-    participants: room.participants,
-    exclusions: room.exclusions,
+    participants: room.participants || [],
+    exclusions: room.exclusions || [],
     drawMeta: {
       hasDraw,
       isHamiltonianCycle: Boolean(room.isHamiltonianCycle),
@@ -165,7 +259,7 @@ export function projectParticipantSelfView(room, participantId) {
       unlockedClues: incomingCluesRaw.slice(0, guessState.unlockedCount),
       totalClues: incomingCluesRaw.filter((c) => c.trim().length > 0).length,
       guessState,
-      candidates: room.participants
+      candidates: (room.participants || [])
         .filter((p) => p.id !== participantId && p.status !== "DROPPED")
         .map((p) => ({ id: p.id, name: p.name })),
     },

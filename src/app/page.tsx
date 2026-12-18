@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Check,
   Copy,
   Edit3,
@@ -37,8 +38,8 @@ export default function LandingPage() {
   const router = useRouter();
   const { soundEnabled } = useThemeSettings();
 
-  const [roomCode] = useState("SANTA-26");
-  const [roomTitle, setRoomTitle] = useState("Winter Hostel Circle");
+  const [roomCode] = useState("DEMO-26");
+  const [roomTitle, setRoomTitle] = useState("Winter Hostel & Campus Crew");
   const [editingTitle, setEditingTitle] = useState(false);
   const [seatCapacity] = useState(6);
   const [members, setMembers] = useState<PreviewMember[]>(INITIAL_MEMBERS);
@@ -48,6 +49,8 @@ export default function LandingPage() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
   const [launchingDemo, setLaunchingDemo] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "join">("create");
@@ -104,10 +107,16 @@ export default function LandingPage() {
 
   const handleLaunchDemo = async () => {
     setLaunchingDemo(true);
+    setActionError(null);
     playFrostChime("celebrate", soundEnabled);
     try {
       const room = await santaApi.launchDemoRoom();
       router.push(`/room/${room.code}`);
+    } catch (err) {
+      playFrostChime("error", soundEnabled);
+      setActionError(
+        err instanceof Error ? err.message : "Failed to launch demo room."
+      );
     } finally {
       setLaunchingDemo(false);
     }
@@ -116,6 +125,7 @@ export default function LandingPage() {
   const handleModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setModalError(null);
     playFrostChime("click", soundEnabled);
     try {
       if (modalMode === "create") {
@@ -138,7 +148,7 @@ export default function LandingPage() {
         }
         router.push(`/room/${room.code}`);
       } else {
-        const code = formRoomCode.trim().toUpperCase() || "SANTA-26";
+        const code = formRoomCode.trim().toUpperCase() || "DEMO-26";
         const { room, participantId } = await santaApi.joinRoom(code, {
           name: formHostName.trim() || "Guest",
         });
@@ -147,6 +157,11 @@ export default function LandingPage() {
         }
         router.push(`/room/${room.code}`);
       }
+    } catch (err) {
+      playFrostChime("error", soundEnabled);
+      setModalError(
+        err instanceof Error ? err.message : "Unable to open room."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -347,6 +362,13 @@ export default function LandingPage() {
 
                 {/* 2 Stacked CTA Buttons */}
                 <div className="space-y-2.5 pt-1">
+                  {actionError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-400/45 bg-rose-950/60 px-3 py-2 text-xs text-rose-100">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                      <span>{actionError}</span>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleLaunchDemo}
@@ -366,6 +388,7 @@ export default function LandingPage() {
                     type="button"
                     onClick={() => {
                       playFrostChime("click", soundEnabled);
+                      setModalError(null);
                       setModalOpen(true);
                     }}
                     className="frost-pill flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
@@ -481,6 +504,13 @@ export default function LandingPage() {
                     </div>
                   </div>
                 </>
+              )}
+
+              {modalError && (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-400/45 bg-rose-950/60 px-3 py-2 text-xs text-rose-100">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                  <span>{modalError}</span>
+                </div>
               )}
 
               <button

@@ -10,8 +10,57 @@ function buildBlocked(activeIds, exclusions) {
   return blocked;
 }
 
+export function isSingleHamiltonianCycle(assignments) {
+  const keys = Object.keys(assignments || {});
+  if (keys.length === 0) return false;
+  const visited = new Set();
+  let curr = keys[0];
+  for (let i = 0; i < keys.length; i++) {
+    if (visited.has(curr)) return false;
+    visited.add(curr);
+    curr = assignments[curr];
+    if (!curr) return false;
+  }
+  return curr === keys[0] && visited.size === keys.length;
+}
+
+function findBipartiteDerangement(activeIds, adj) {
+  const matchReceiverToGiver = new Map();
+  const matchGiverToReceiver = new Map();
+
+  function dfs(giver, visitedReceivers, visitedGivers) {
+    visitedGivers.add(giver);
+    const neighbors = [...(adj.get(giver) || [])].sort(() => Math.random() - 0.5);
+    for (const receiver of neighbors) {
+      if (visitedReceivers.has(receiver)) continue;
+      visitedReceivers.add(receiver);
+      const prevGiver = matchReceiverToGiver.get(receiver);
+      if (!prevGiver || dfs(prevGiver, visitedReceivers, visitedGivers)) {
+        matchReceiverToGiver.set(receiver, giver);
+        matchGiverToReceiver.set(giver, receiver);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  for (const giver of [...activeIds].sort(() => Math.random() - 0.5)) {
+    if (!dfs(giver, new Set(), new Set())) {
+      return null;
+    }
+  }
+
+  const assignments = {};
+  for (const id of activeIds) {
+    const rec = matchGiverToReceiver.get(id);
+    if (!rec) return null;
+    assignments[id] = rec;
+  }
+  return assignments;
+}
+
 export function generateConstrainedDraw(participants, exclusions) {
-  const active = participants.filter((p) => p.status !== "DROPPED");
+  const active = (participants || []).filter((p) => p.status !== "DROPPED");
   const ids = active.map((p) => p.id);
   if (ids.length < 3) {
     return {
@@ -59,6 +108,15 @@ export function generateConstrainedDraw(participants, exclusions) {
     return { ok: true, assignments, isHamiltonianCycle: true };
   }
 
+  const derangement = findBipartiteDerangement(ids, adj);
+  if (derangement) {
+    return {
+      ok: true,
+      assignments: derangement,
+      isHamiltonianCycle: isSingleHamiltonianCycle(derangement),
+    };
+  }
+
   return {
     ok: false,
     conflict: {
@@ -70,7 +128,9 @@ export function generateConstrainedDraw(participants, exclusions) {
 }
 
 export function repairDropout(currentAssignments, droppedId, participants, exclusions) {
-  const remaining = participants.filter((p) => p.id !== droppedId && p.status !== "DROPPED");
+  const remaining = (participants || []).filter(
+    (p) => p.id !== droppedId && p.status !== "DROPPED"
+  );
   const remainingIds = remaining.map((p) => p.id);
   if (remainingIds.length < 3) {
     return {

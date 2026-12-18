@@ -258,6 +258,34 @@ Resources:
             Path: /rooms/{code}/guess-santa
             Method: POST
 
+  RoomSettingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: room-settings.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        UpdateBudget:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/budget
+            Method: PUT
+        AddExclusion:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/exclusions
+            Method: POST
+        RemoveExclusion:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /rooms/{code}/exclusions/{ruleId}
+            Method: DELETE
+
 Outputs:
   ApiUrl:
     Description: HTTP API endpoint URL (set as NEXT_PUBLIC_API_URL in Next.js)

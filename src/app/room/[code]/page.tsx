@@ -4,12 +4,14 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
   EyeOff,
   GitGraph,
   UserCheck,
+  X,
 } from "lucide-react";
 import { TopNav } from "@/components/TopNav";
 import { BlindOrganizerPanel } from "@/components/room/BlindOrganizerPanel";
@@ -41,6 +43,8 @@ export default function RoomWorkspacePage() {
   const [selfView, setSelfView] = useState<ParticipantSelfView | null>(null);
   const [busy, setBusy] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const loadSelf = useCallback(
@@ -73,10 +77,18 @@ export default function RoomWorkspacePage() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const data = await santaApi.getBlindRoomView(code);
-      if (cancelled) return;
-      setRoom(data);
-      await loadSelf(data);
+      try {
+        setLoadError(null);
+        const data = await santaApi.getBlindRoomView(code);
+        if (cancelled) return;
+        setRoom(data);
+        await loadSelf(data);
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(
+          err instanceof Error ? err.message : "Failed to load room."
+        );
+      }
     })();
     return () => {
       cancelled = true;
@@ -84,8 +96,14 @@ export default function RoomWorkspacePage() {
   }, [code, loadSelf]);
 
   const showNotice = (msg: string) => {
+    setErrorMsg(null);
     setBannerMsg(msg);
     setTimeout(() => setBannerMsg(null), 4000);
+  };
+
+  const handleActionError = (err: unknown, fallback: string) => {
+    playFrostChime("error", soundEnabled);
+    setErrorMsg(err instanceof Error ? err.message : fallback);
   };
 
   const handleCopyInviteLink = async () => {
@@ -102,10 +120,13 @@ export default function RoomWorkspacePage() {
 
   const handleUpdateBudget = async (budget: BudgetConfig) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const updated = await santaApi.updateRoomBudget(code, budget);
       setRoom(updated);
       playFrostChime("click", soundEnabled);
+    } catch (err) {
+      handleActionError(err, "Failed to update budget.");
     } finally {
       setBusy(false);
     }
@@ -113,11 +134,14 @@ export default function RoomWorkspacePage() {
 
   const handleAddParticipant = async (name: string) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await santaApi.joinRoom(code, { name });
       setRoom(res.room);
       await loadSelf(res.room, activeUserId);
       playFrostChime("click", soundEnabled);
+    } catch (err) {
+      handleActionError(err, "Failed to add participant.");
     } finally {
       setBusy(false);
     }
@@ -130,10 +154,13 @@ export default function RoomWorkspacePage() {
     label: string;
   }) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const updated = await santaApi.addExclusion(code, rule);
       setRoom(updated);
       playFrostChime("click", soundEnabled);
+    } catch (err) {
+      handleActionError(err, "Failed to add exclusion rule.");
     } finally {
       setBusy(false);
     }
@@ -141,10 +168,13 @@ export default function RoomWorkspacePage() {
 
   const handleRemoveExclusion = async (ruleId: string) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const updated = await santaApi.removeExclusion(code, ruleId);
       setRoom(updated);
       playFrostChime("click", soundEnabled);
+    } catch (err) {
+      handleActionError(err, "Failed to remove exclusion rule.");
     } finally {
       setBusy(false);
     }
@@ -152,6 +182,7 @@ export default function RoomWorkspacePage() {
 
   const handleRunDraw = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await santaApi.runDraw(code);
       setRoom(res.room);
@@ -163,6 +194,8 @@ export default function RoomWorkspacePage() {
         playFrostChime("error", soundEnabled);
         showNotice(res.conflict?.summary ?? "Draw blocked by rules.");
       }
+    } catch (err) {
+      handleActionError(err, "Failed to run smart draw.");
     } finally {
       setBusy(false);
     }
@@ -170,6 +203,7 @@ export default function RoomWorkspacePage() {
 
   const handleSimulateDropout = async (droppedId: string) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await santaApi.repairRoomDropout(code, droppedId);
       setRoom(res.room);
@@ -179,6 +213,8 @@ export default function RoomWorkspacePage() {
       if (res.ok) {
         setTab("graph");
       }
+    } catch (err) {
+      handleActionError(err, "Failed to repair dropout.");
     } finally {
       setBusy(false);
     }
@@ -186,11 +222,16 @@ export default function RoomWorkspacePage() {
 
   const handleSelectUser = async (id: string) => {
     setActiveUserId(id);
+    setErrorMsg(null);
     if (typeof window !== "undefined") {
       window.localStorage.setItem(`sss_active_user_${code}`, id);
     }
-    const sv = await santaApi.getParticipantSelfView(code, id);
-    setSelfView(sv);
+    try {
+      const sv = await santaApi.getParticipantSelfView(code, id);
+      setSelfView(sv);
+    } catch (err) {
+      handleActionError(err, "Failed to load participant view.");
+    }
   };
 
   return (
@@ -272,13 +313,41 @@ export default function RoomWorkspacePage() {
           </div>
         </div>
 
+        {errorMsg && (
+          <div className="frost-card flex items-center justify-between gap-3 rounded-2xl border-rose-400/50 bg-rose-950/50 px-4 py-3 text-xs font-semibold text-rose-100">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />
+              <span>{errorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              className="rounded-lg p-1 text-rose-200/75 hover:bg-white/10 hover:text-white"
+              aria-label="Dismiss error"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {bannerMsg && (
           <div className="frost-card font-mono-code rounded-2xl border-amber-400/40 px-4 py-3 text-xs font-semibold text-amber-200">
             {bannerMsg}
           </div>
         )}
 
-        {!room ? (
+        {loadError ? (
+          <div className="frost-card rounded-3xl p-8 text-center space-y-4">
+            <AlertTriangle className="mx-auto h-8 w-8 text-rose-400" />
+            <div className="text-base font-bold text-white">{loadError}</div>
+            <Link
+              href="/"
+              className="cta-primary inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold"
+            >
+              Back to Home
+            </Link>
+          </div>
+        ) : !room ? (
           <div className="frost-card rounded-3xl p-10 text-center text-sm text-[var(--text-secondary)]">
             Loading Secret Santa workspace...
           </div>
@@ -303,47 +372,76 @@ export default function RoomWorkspacePage() {
             selfView={selfView}
             onSelectUser={handleSelectUser}
             onSaveVibe={async (vibe: VibeTags) => {
-              const sv = await santaApi.saveVibe(code, activeUserId, vibe);
-              setSelfView(sv);
-              setRoom(await santaApi.getBlindRoomView(code));
+              try {
+                const sv = await santaApi.saveVibe(code, activeUserId, vibe);
+                setSelfView(sv);
+                setRoom(await santaApi.getBlindRoomView(code));
+              } catch (err) {
+                handleActionError(err, "Failed to save vibe tags.");
+              }
             }}
             onSaveWishlist={async (items: WishlistItem[]) => {
-              const sv = await santaApi.saveWishlist(code, activeUserId, items);
-              setSelfView(sv);
-              setRoom(await santaApi.getBlindRoomView(code));
+              try {
+                const sv = await santaApi.saveWishlist(code, activeUserId, items);
+                setSelfView(sv);
+                setRoom(await santaApi.getBlindRoomView(code));
+              } catch (err) {
+                handleActionError(err, "Failed to save wishlist.");
+              }
             }}
             onRevealSelf={async () => {
-              const sv = await santaApi.revealSelf(code, activeUserId);
-              setSelfView(sv);
+              try {
+                const sv = await santaApi.revealSelf(code, activeUserId);
+                setSelfView(sv);
+              } catch (err) {
+                handleActionError(err, "Failed to unwrap match.");
+              }
             }}
             onUpdateGiftStatus={async (status: GiftStatus) => {
-              const sv = await santaApi.updateGiftStatus(code, activeUserId, status);
-              setSelfView(sv);
-              setRoom(await santaApi.getBlindRoomView(code));
+              try {
+                const sv = await santaApi.updateGiftStatus(code, activeUserId, status);
+                setSelfView(sv);
+                setRoom(await santaApi.getBlindRoomView(code));
+              } catch (err) {
+                handleActionError(err, "Failed to update gift status.");
+              }
             }}
             onSendWhisper={async (channel, text) => {
-              const sv = await santaApi.sendWhisper(
-                code,
-                activeUserId,
-                channel,
-                text
-              );
-              setSelfView(sv);
+              try {
+                const sv = await santaApi.sendWhisper(
+                  code,
+                  activeUserId,
+                  channel,
+                  text
+                );
+                setSelfView(sv);
+              } catch (err) {
+                handleActionError(err, "Failed to send whisper.");
+              }
             }}
             onSaveClues={async (clues) => {
-              const sv = await santaApi.saveClues(code, activeUserId, clues);
-              setSelfView(sv);
+              try {
+                const sv = await santaApi.saveClues(code, activeUserId, clues);
+                setSelfView(sv);
+              } catch (err) {
+                handleActionError(err, "Failed to save clues.");
+              }
             }}
             onGuessSanta={async (action, guessedGiverId) => {
-              const res = await santaApi.guessSanta(
-                code,
-                activeUserId,
-                action,
-                guessedGiverId
-              );
-              setSelfView(res.self);
-              setRoom(res.room);
-              return { correct: res.correct };
+              try {
+                const res = await santaApi.guessSanta(
+                  code,
+                  activeUserId,
+                  action,
+                  guessedGiverId
+                );
+                setSelfView(res.self);
+                setRoom(res.room);
+                return { correct: res.correct };
+              } catch (err) {
+                handleActionError(err, "Failed to submit guess.");
+                return {};
+              }
             }}
           />
         )}
