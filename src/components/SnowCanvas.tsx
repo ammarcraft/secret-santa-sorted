@@ -78,24 +78,23 @@ export function SnowCanvas() {
       return;
     }
 
-    let width = window.innerWidth;
-    let height = window.innerHeight;
+    let width = canvas.clientWidth || window.innerWidth;
+    let height = canvas.clientHeight || window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resizeCanvas = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      width = canvas.clientWidth || window.innerWidth;
+      height = canvas.clientHeight || window.innerHeight;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resizeCanvas();
 
-    // --- Ledge Management (no per-frame getBoundingClientRect) ---
+    // --- Ledge Management (dirty-flag + scroll-window synced inside single rAF) ---
     const ledges = new Map<HTMLElement, LedgeState>();
-    let needsMeasure = true;
+    let dirtyRects = true;
+    let scrollActiveUntil = 0;
     let resizeObserver: ResizeObserver | null = null;
 
     const createInitialBins = (usableWidth: number): Float32Array => {
@@ -163,11 +162,11 @@ export function SnowCanvas() {
           resizeObserver?.observe(el);
         }
       }
-      needsMeasure = true;
+      dirtyRects = true;
     };
 
     const measureLedges = () => {
-      needsMeasure = false;
+      dirtyRects = false;
       for (const ledge of ledges.values()) {
         const rect = ledge.el.getBoundingClientRect();
         ledge.left = rect.left;
@@ -192,7 +191,7 @@ export function SnowCanvas() {
 
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => {
-        needsMeasure = true;
+        dirtyRects = true;
       });
     }
 
@@ -305,17 +304,12 @@ export function SnowCanvas() {
 
     const onResize = () => {
       resizeCanvas();
-      needsMeasure = true;
+      dirtyRects = true;
     };
 
-    let scrollScheduled = false;
     const onScroll = () => {
-      if (scrollScheduled) return;
-      scrollScheduled = true;
-      requestAnimationFrame(() => {
-        scrollScheduled = false;
-        needsMeasure = true;
-      });
+      dirtyRects = true;
+      scrollActiveUntil = performance.now() + 240;
     };
 
     const onSnowburst = () => {
@@ -473,7 +467,7 @@ export function SnowCanvas() {
       lastTime = now;
       elapsed += dt;
 
-      if (needsMeasure) {
+      if (dirtyRects || now < scrollActiveUntil) {
         measureLedges();
       }
 
@@ -703,7 +697,7 @@ export function SnowCanvas() {
       } else {
         paused = false;
         lastTime = performance.now();
-        needsMeasure = true;
+        dirtyRects = true;
         rafId = requestAnimationFrame(frame);
       }
     };
@@ -735,6 +729,13 @@ export function SnowCanvas() {
       ref={canvasRef}
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-30"
+      style={{
+        position: "fixed",
+        inset: 0,
+        width: "100vw",
+        height: "100dvh",
+        pointerEvents: "none",
+      }}
     />
   );
 }

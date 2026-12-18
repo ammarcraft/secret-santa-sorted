@@ -266,7 +266,11 @@ export function BlindOrganizerPanel({
 
       {/* Visual Exclusion Matrix + Quick Member Adder */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-white">
@@ -443,7 +447,11 @@ export function BlindOrganizerPanel({
         </div>
 
         {/* Non-Leaking Audit Timeline + Add Friend */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4"
+        >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white">
               Blind Audit Timeline

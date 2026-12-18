@@ -48,34 +48,34 @@ export default function RootLayout({
           <div
             aria-hidden="true"
             className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+            style={{ width: "100vw", height: "100dvh" }}
           >
             <div
-              className="aurora-orb aurora-orb-a absolute -left-[14%] -top-[18%] h-[680px] w-[680px]"
+              className="aurora-orb aurora-orb-a absolute left-[-6%] top-[-10%] h-[760px] w-[760px]"
               style={{
                 background:
-                  "radial-gradient(circle at center, var(--orb-1) 0%, transparent 68%)",
+                  "radial-gradient(circle at center, var(--orb-1) 0%, transparent 64%)",
               }}
             />
             <div
-              className="aurora-orb aurora-orb-b absolute -right-[14%] top-[4%] h-[740px] w-[740px]"
+              className="aurora-orb aurora-orb-b absolute right-[-6%] top-[6%] h-[780px] w-[780px]"
               style={{
                 background:
-                  "radial-gradient(circle at center, var(--orb-2) 0%, transparent 68%)",
+                  "radial-gradient(circle at center, var(--orb-2) 0%, transparent 65%)",
               }}
             />
             <div
-              className="aurora-orb aurora-orb-c absolute -bottom-[22%] left-[18%] h-[680px] w-[680px]"
+              className="aurora-orb aurora-orb-c absolute bottom-[-14%] left-[14%] h-[760px] w-[760px]"
               style={{
                 background:
-                  "radial-gradient(circle at center, var(--orb-3) 0%, transparent 68%)",
+                  "radial-gradient(circle at center, var(--orb-3) 0%, transparent 65%)",
               }}
             />
             <div
-              className="aurora-orb aurora-orb-b absolute bottom-[8%] right-[14%] h-[520px] w-[520px]"
+              className="aurora-orb aurora-orb-d absolute bottom-[8%] right-[8%] h-[620px] w-[620px]"
               style={{
                 background:
-                  "radial-gradient(circle at center, var(--orb-4) 0%, transparent 70%)",
-                animationDelay: "-9s",
+                  "radial-gradient(circle at center, var(--orb-4) 0%, transparent 68%)",
               }}
             />
           </div>

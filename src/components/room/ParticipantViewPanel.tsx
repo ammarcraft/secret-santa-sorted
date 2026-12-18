@@ -357,7 +357,11 @@ export function ParticipantViewPanel({
         </div>
 
         {/* Anonymous Whisper Q&A */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between space-y-4"
+        >
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -492,7 +496,11 @@ export function ParticipantViewPanel({
       {/* Middle Grid: Vibe Check Mini-Quiz + Platform-Agnostic Wishlist */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Vibe Check Mini-Quiz */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4"
+        >
           <div>
             <h3 className="text-base font-bold text-white">
               Vibe Check Mini-Quiz
@@ -554,7 +562,11 @@ export function ParticipantViewPanel({
         </div>
 
         {/* Platform-Agnostic Wishlist */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4"
+        >
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-bold text-white">
@@ -673,7 +685,11 @@ export function ParticipantViewPanel({
       {/* Bottom: "Guess Your Santa" 3-Clue Mini-Game & Group Accuracy Leaderboard */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Write 3 Clues + Play Guess Your Santa */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <HelpCircle className="h-4 w-4 text-[var(--accent-hex)]" />
@@ -854,7 +870,11 @@ export function ParticipantViewPanel({
         </div>
 
         {/* Group Accuracy Leaderboard */}
-        <div className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy className="h-4 w-4 text-[var(--accent-hex)]" />
