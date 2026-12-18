@@ -26,6 +26,8 @@
   --scroll-track: rgba(255, 255, 255, 0.04);
   --scroll-thumb: rgba(225, 29, 72, 0.44);
   --scroll-thumb-hover: rgba(244, 63, 94, 0.74);
+  --popover-bg: rgba(26, 9, 15, 0.96);
+  --popover-border: rgba(255, 255, 255, 0.16);
 }
 
 * {

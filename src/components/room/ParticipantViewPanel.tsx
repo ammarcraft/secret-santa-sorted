@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
@@ -107,12 +108,65 @@ export function ParticipantViewPanel({
   const [guessFeedback, setGuessFeedback] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const walletBtnRef = useRef<HTMLButtonElement | null>(null);
+  const walletPopoverRef = useRef<HTMLDivElement | null>(null);
   const [confirmGiftTargetId, setConfirmGiftTargetId] = useState<string | null>(null);
   const [giftingId, setGiftingId] = useState<string | null>(null);
   const [lifelineFeedback, setLifelineFeedback] = useState<{
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+
+  const updatePopoverPosition = () => {
+    const btn = walletBtnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const width = 288;
+    const left = Math.max(
+      12,
+      Math.min(window.innerWidth - width - 12, rect.right - width)
+    );
+    const top = Math.min(window.innerHeight - 280, rect.bottom + 8);
+    setPopoverCoords({ top: Math.max(12, top), left });
+  };
+
+  useEffect(() => {
+    if (!walletOpen) return;
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        walletBtnRef.current?.contains(target) ||
+        walletPopoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setWalletOpen(false);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWalletOpen(false);
+    };
+
+    const onViewportChange = () => {
+      setWalletOpen(false);
+    };
+
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });
+    window.addEventListener("resize", onViewportChange, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onViewportChange, { capture: true });
+      window.removeEventListener("resize", onViewportChange);
+    };
+  }, [walletOpen]);
 
   if (!selfView) {
     return (
@@ -255,9 +309,14 @@ export function ParticipantViewPanel({
         {/* Candy Coins Wallet Pill */}
         <div className="relative">
           <button
+            ref={walletBtnRef}
             type="button"
+            aria-expanded={walletOpen}
             onClick={() => {
               playFrostChime("click", soundEnabled);
+              if (!walletOpen) {
+                updatePopoverPosition();
+              }
               setWalletOpen((o) => !o);
             }}
             className="frost-pill font-mono-code inline-flex items-center gap-2 rounded-full border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/25"
@@ -271,51 +330,71 @@ export function ParticipantViewPanel({
             )}
           </button>
 
-          {walletOpen && (
-            <div className="frost-card animate-modal-enter absolute right-0 z-40 mt-2 w-72 rounded-2xl p-4 shadow-2xl space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-mono-code text-[11px] font-bold tracking-wider text-[var(--accent-hex)]">
-                  HOW TO EARN CANDY COINS
-                </span>
-                <span className="font-mono-code text-[10px] text-white/60">
-                  {selfView.wallet.heartGiftsSent}/{MAX_GIFTS_SENT_PER_PLAYER} GIFTS SENT
-                </span>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                {[
-                  { key: "wishlist_saved" as const, label: "Save wishlist item", pts: "+25" },
-                  { key: "vibe_saved" as const, label: "Complete vibe quiz", pts: "+15" },
-                  { key: "clues_saved" as const, label: "Leave 3 Santa clues", pts: "+30" },
-                  { key: "whisper_sent" as const, label: "Send a whisper Q&A", pts: "+10" },
-                ].map((row) => {
-                  const claimed = Boolean(selfView.wallet.rewardFlags?.[row.key]);
-                  return (
-                    <div
-                      key={row.key}
-                      className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 ${
-                        claimed
-                          ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-100"
-                          : "border-white/10 bg-black/25 text-white/75"
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span className="font-mono-code text-[11px] font-bold">
-                          {claimed ? "✓" : "○"}
+          {walletOpen &&
+            typeof document !== "undefined" &&
+            createPortal(
+              <div
+                ref={walletPopoverRef}
+                role="dialog"
+                aria-label="How to earn Candy Coins"
+                className="animate-modal-enter rounded-2xl p-4 space-y-2.5"
+                style={{
+                  position: "fixed",
+                  top: popoverCoords.top,
+                  left: popoverCoords.left,
+                  width: 288,
+                  zIndex: 70,
+                  background: "var(--popover-bg)",
+                  border: "1px solid var(--popover-border)",
+                  backdropFilter: "blur(20px)",
+                  WebkitBackdropFilter: "blur(20px)",
+                  boxShadow: "0 20px 50px rgba(0, 0, 0, 0.65)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-code text-[11px] font-bold tracking-wider text-[var(--accent-hex)]">
+                    HOW TO EARN CANDY COINS
+                  </span>
+                  <span className="font-mono-code text-[10px] text-white/75">
+                    {selfView.wallet.heartGiftsSent}/{MAX_GIFTS_SENT_PER_PLAYER} SENT
+                  </span>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {[
+                    { key: "wishlist_saved" as const, label: "Save wishlist item", pts: "+25" },
+                    { key: "vibe_saved" as const, label: "Complete vibe quiz", pts: "+15" },
+                    { key: "clues_saved" as const, label: "Leave 3 Santa clues", pts: "+30" },
+                    { key: "whisper_sent" as const, label: "Send a whisper Q&A", pts: "+10" },
+                  ].map((row) => {
+                    const claimed = Boolean(selfView.wallet.rewardFlags?.[row.key]);
+                    return (
+                      <div
+                        key={row.key}
+                        className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 ${
+                          claimed
+                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-100"
+                            : "border-white/15 bg-white/5 text-white/90"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-mono-code text-[11px] font-bold">
+                            {claimed ? "✓" : "○"}
+                          </span>
+                          {row.label}
                         </span>
-                        {row.label}
-                      </span>
-                      <span className="font-mono-code text-[11px] font-bold text-[var(--accent-hex)]">
-                        {row.pts}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-white/60">
-                Spend {HEART_GIFT_COST} Candy Coins in Support Circle to gift an anonymous +1 Heart.
-              </p>
-            </div>
-          )}
+                        <span className="font-mono-code text-[11px] font-bold text-[var(--accent-hex)]">
+                          {row.pts}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] leading-relaxed text-white/75">
+                  Spend {HEART_GIFT_COST} Candy Coins in Support Circle to gift an anonymous +1 Heart.
+                </p>
+              </div>,
+              document.body
+            )}
         </div>
       </div>
 
@@ -813,13 +892,13 @@ export function ParticipantViewPanel({
         </div>
       </div>
 
-      {/* Bottom: "Guess Your Santa" 3-Clue Mini-Game & Group Accuracy Leaderboard */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Write 3 Clues + Play Guess Your Santa */}
+      {/* Bottom Section: Full-width "Guess Your Santa" above 2-col Support Circle + Leaderboard */}
+      <div className="space-y-6">
+        {/* Top Row (Full Width): Write 3 Clues + Play Guess Your Santa */}
         <div
           data-snow-ledge="true"
           data-snow-inset="14"
-          className="frost-card rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5"
+          className="frost-card rounded-3xl p-5 sm:p-6 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -842,7 +921,7 @@ export function ParticipantViewPanel({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
             {/* Receiver plays: unlock clues & guess */}
             <div className="rounded-2xl border border-white/10 bg-black/25 p-4 space-y-3">
               <div className="flex items-center justify-between">
@@ -1034,8 +1113,8 @@ export function ParticipantViewPanel({
           </div>
         </div>
 
-        {/* Group Accuracy Leaderboard + Support Circle — Mystery Lifeline */}
-        <div className="lg:col-span-5 space-y-6">
+        {/* Bottom Row: Support Circle (left) + Group Accuracy Leaderboard (right) */}
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
           {/* Support Circle — Mystery Lifeline */}
           <div
             data-snow-ledge="true"
@@ -1066,7 +1145,7 @@ export function ParticipantViewPanel({
               </div>
             )}
 
-            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
               {selfView.supportCircle
                 .filter((m) => m.id !== activeUserId)
                 .map((member) => {
@@ -1202,7 +1281,7 @@ export function ParticipantViewPanel({
             </span>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
             {room.leaderboard.map((entry, idx) => (
               <div
                 key={entry.participantId}

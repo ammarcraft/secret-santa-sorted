@@ -33,6 +33,8 @@ export interface ThemePreset {
   scrollTrack: string;
   scrollThumb: string;
   scrollThumbHover: string;
+  popoverBg: string;
+  popoverBorder: string;
 }
 
 /**
@@ -78,6 +80,8 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     scrollTrack: "rgba(255, 255, 255, 0.04)",
     scrollThumb: "rgba(225, 29, 72, 0.44)",
     scrollThumbHover: "rgba(244, 63, 94, 0.74)",
+    popoverBg: "rgba(26, 9, 15, 0.96)",
+    popoverBorder: "rgba(255, 255, 255, 0.16)",
   },
   "midnight-chalet": {
     id: "midnight-chalet",
@@ -108,6 +112,8 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     scrollTrack: "rgba(255, 255, 255, 0.04)",
     scrollThumb: "rgba(56, 189, 248, 0.42)",
     scrollThumbHover: "rgba(56, 189, 248, 0.72)",
+    popoverBg: "rgba(10, 18, 34, 0.96)",
+    popoverBorder: "rgba(226, 232, 240, 0.18)",
   },
   "evergreen-pine": {
     id: "evergreen-pine",
@@ -138,6 +144,8 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     scrollTrack: "rgba(255, 255, 255, 0.04)",
     scrollThumb: "rgba(16, 185, 129, 0.44)",
     scrollThumbHover: "rgba(52, 211, 153, 0.72)",
+    popoverBg: "rgba(8, 28, 22, 0.96)",
+    popoverBorder: "rgba(167, 243, 208, 0.22)",
   },
   "glacier-frost": {
     id: "glacier-frost",
@@ -168,6 +176,8 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     scrollTrack: "rgba(255, 255, 255, 0.04)",
     scrollThumb: "rgba(34, 211, 238, 0.42)",
     scrollThumbHover: "rgba(34, 211, 238, 0.72)",
+    popoverBg: "rgba(12, 20, 42, 0.96)",
+    popoverBorder: "rgba(226, 232, 240, 0.20)",
   },
 };
 
@@ -212,4 +222,6 @@ export function applyThemeVariables(themeId: ThemeId) {
   root.style.setProperty("--scroll-track", preset.scrollTrack);
   root.style.setProperty("--scroll-thumb", preset.scrollThumb);
   root.style.setProperty("--scroll-thumb-hover", preset.scrollThumbHover);
+  root.style.setProperty("--popover-bg", preset.popoverBg);
+  root.style.setProperty("--popover-border", preset.popoverBorder);
 }
