@@ -48,7 +48,7 @@ interface LedgeState {
   visible: boolean;
 }
 
-const MAX_LEDGE_HEIGHT = 13;
+const MAX_LEDGE_HEIGHT = 14;
 const BIN_SIZE_PX = 6;
 const MAX_POWDER_PARTICLES = 180;
 
@@ -78,11 +78,12 @@ export function SnowCanvas() {
       return;
     }
 
-    let width = canvas.clientWidth || window.innerWidth;
-    let height = canvas.clientHeight || window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resizeCanvas = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = canvas.clientWidth || window.innerWidth;
       height = canvas.clientHeight || window.innerHeight;
       canvas.width = Math.floor(width * dpr);
@@ -98,18 +99,21 @@ export function SnowCanvas() {
     let resizeObserver: ResizeObserver | null = null;
 
     const createInitialBins = (usableWidth: number): Float32Array => {
-      const count = Math.max(10, Math.floor(usableWidth / BIN_SIZE_PX));
+      const count = Math.max(12, Math.floor(usableWidth / BIN_SIZE_PX));
       const bins = new Float32Array(count);
-      // Soft organic initial dusting (2px - 4.5px) that tapers cleanly to 0 at edges
+      // Pre-seed a visible 5-9px organic curved snow layer tapering cleanly to 0px at rounded corners
       const phase = Math.random() * Math.PI * 2;
       for (let i = 0; i < count; i++) {
         const t = i / (count - 1);
         const edgeFade = Math.sin(t * Math.PI);
         const wave =
-          2.6 +
-          1.3 * Math.sin(t * Math.PI * 2.4 + phase) +
-          0.6 * Math.cos(t * Math.PI * 5.2);
-        bins[i] = Math.max(0, Math.min(MAX_LEDGE_HEIGHT, wave * Math.pow(edgeFade, 0.55)));
+          6.8 +
+          1.6 * Math.sin(t * Math.PI * 2.5 + phase) +
+          0.7 * Math.cos(t * Math.PI * 5.3 + phase * 0.5);
+        bins[i] = Math.max(
+          0,
+          Math.min(MAX_LEDGE_HEIGHT, wave * Math.pow(edgeFade, 0.45))
+        );
       }
       bins[0] = 0;
       bins[count - 1] = 0;
@@ -147,7 +151,8 @@ export function SnowCanvas() {
         if (!ledges.has(el)) {
           const rect = el.getBoundingClientRect();
           const inset = Number(el.dataset.snowInset ?? 12);
-          const usable = Math.max(30, rect.width - inset * 2);
+          const safeWidth = Math.max(120, rect.width);
+          const usable = Math.max(30, safeWidth - inset * 2);
           const bins = createInitialBins(usable);
           ledges.set(el, {
             el,
@@ -157,7 +162,7 @@ export function SnowCanvas() {
             inset,
             binWidth: usable / (bins.length - 1),
             bins,
-            visible: rect.width > 20 && rect.height > 8,
+            visible: rect.width > 20 && rect.height > 8 && rect.bottom > -20 && rect.top < height + 30,
           });
           resizeObserver?.observe(el);
         }
@@ -177,11 +182,14 @@ export function SnowCanvas() {
           rect.bottom > -20 &&
           rect.top < height + 30;
 
-        if (Math.abs(rect.width - ledge.width) > 2) {
+        if (Math.abs(rect.width - ledge.width) > 4 && rect.width > 24) {
+          const prevWasTiny = ledge.width < 24;
           ledge.width = rect.width;
           const usable = Math.max(30, rect.width - ledge.inset * 2);
-          const nextCount = Math.max(10, Math.floor(usable / BIN_SIZE_PX));
-          if (nextCount !== ledge.bins.length) {
+          const nextCount = Math.max(12, Math.floor(usable / BIN_SIZE_PX));
+          if (prevWasTiny) {
+            ledge.bins = createInitialBins(usable);
+          } else if (nextCount !== ledge.bins.length) {
             ledge.bins = resampleBins(ledge.bins, nextCount);
           }
           ledge.binWidth = usable / (ledge.bins.length - 1);
@@ -200,6 +208,7 @@ export function SnowCanvas() {
     });
     mutationObserver.observe(document.body, { childList: true, subtree: true });
     syncLedgeElements();
+    const hydrateTimer = window.setTimeout(syncLedgeElements, 120);
 
     const makeFlake = (
       layer: "far" | "near" | "pixel",
@@ -405,14 +414,14 @@ export function SnowCanvas() {
       ctx.save();
       ctx.beginPath();
       traceRidge();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
-      ctx.shadowBlur = 6;
+      ctx.shadowColor = "rgba(15, 23, 42, 0.35)";
+      ctx.shadowBlur = 7;
       ctx.shadowOffsetY = 2;
 
       const grad = ctx.createLinearGradient(0, top - MAX_LEDGE_HEIGHT, 0, baseY);
-      grad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
-      grad.addColorStop(0.65, "rgba(244, 248, 255, 0.88)");
-      grad.addColorStop(1, "rgba(226, 236, 248, 0.72)");
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.6, "#f8fafc");
+      grad.addColorStop(1, "rgba(241, 245, 249, 0.86)");
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
@@ -708,6 +717,7 @@ export function SnowCanvas() {
     }
 
     return () => {
+      window.clearTimeout(hydrateTimer);
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       mutationObserver.disconnect();
@@ -728,12 +738,13 @@ export function SnowCanvas() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-30"
+      className="pointer-events-none fixed inset-0 z-40"
       style={{
         position: "fixed",
         inset: 0,
         width: "100vw",
         height: "100dvh",
+        zIndex: 40,
         pointerEvents: "none",
       }}
     />

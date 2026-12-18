@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -32,12 +32,19 @@ import { playFrostChime } from "@/lib/sound";
 
 type WorkspaceTab = "organizer" | "graph" | "participant";
 
-export default function RoomWorkspacePage() {
+function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
   const params = useParams<{ code: string }>();
   const code = String(params?.code || "DEMO-26").toUpperCase();
   const { soundEnabled } = useThemeSettings();
 
-  const [tab, setTab] = useState<WorkspaceTab>("organizer");
+  const initialTab: WorkspaceTab =
+    initialView === "participant" ||
+    initialView === "graph" ||
+    initialView === "organizer"
+      ? initialView
+      : "organizer";
+
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [room, setRoom] = useState<BlindRoomView | null>(null);
   const [activeUserId, setActiveUserId] = useState<string>("");
   const [selfView, setSelfView] = useState<ParticipantSelfView | null>(null);
@@ -453,5 +460,25 @@ export default function RoomWorkspacePage() {
         )}
       </main>
     </div>
+  );
+}
+
+function RoomWorkspaceWithParams() {
+  const searchParams = useSearchParams();
+  const view = searchParams.get("view");
+  return <RoomWorkspaceInner key={view ?? "organizer"} initialView={view} />;
+}
+
+export default function RoomWorkspacePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-[var(--text-secondary)]">
+          Loading Secret Santa workspace...
+        </div>
+      }
+    >
+      <RoomWorkspaceWithParams />
+    </Suspense>
   );
 }

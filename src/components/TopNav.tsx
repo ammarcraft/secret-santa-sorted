@@ -42,7 +42,7 @@ export function TopNav({ roomCode = "SANTA-26" }: { roomCode?: string }) {
   const currentTheme = THEME_PRESETS[themeId];
 
   return (
-    <header className="relative z-40 mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6 lg:px-8">
+    <header className="relative z-50 mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6 lg:px-8">
       {/* Left: 3 Frosted Status Pills */}
       <div className="flex flex-wrap items-center gap-2">
         <Link

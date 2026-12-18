@@ -49,6 +49,7 @@ export default function LandingPage() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
   const [launchingDemo, setLaunchingDemo] = useState(false);
+  const [launchingGame, setLaunchingGame] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -120,6 +121,23 @@ export default function LandingPage() {
       );
     } finally {
       setLaunchingDemo(false);
+    }
+  };
+
+  const handleLaunchFestiveGame = async () => {
+    setLaunchingGame(true);
+    setActionError(null);
+    playFrostChime("celebrate", soundEnabled);
+    try {
+      const room = await santaApi.launchDemoRoom();
+      router.push(`/room/${room.code}?view=participant`);
+    } catch (err) {
+      playFrostChime("error", soundEnabled);
+      setActionError(
+        err instanceof Error ? err.message : "Failed to launch festive game."
+      );
+    } finally {
+      setLaunchingGame(false);
     }
   };
 
@@ -375,7 +393,7 @@ export default function LandingPage() {
                   <button
                     type="button"
                     onClick={handleLaunchDemo}
-                    disabled={launchingDemo}
+                    disabled={launchingDemo || launchingGame}
                     className="cta-primary flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-bold tracking-wide disabled:opacity-60"
                   >
                     <Users className="h-4 w-4" />
@@ -387,17 +405,33 @@ export default function LandingPage() {
                     <ArrowRight className="h-4 w-4" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playFrostChime("click", soundEnabled);
-                      setModalError(null);
-                      setModalOpen(true);
-                    }}
-                    className="frost-pill flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
-                  >
-                    Create / Join Room
-                  </button>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFrostChime("click", soundEnabled);
+                        setModalError(null);
+                        setModalOpen(true);
+                      }}
+                      className="frost-pill flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold text-white transition hover:bg-white/15"
+                    >
+                      Create / Join Room
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleLaunchFestiveGame}
+                      disabled={launchingDemo || launchingGame}
+                      className="frost-pill flex w-full items-center justify-center gap-1.5 rounded-2xl border-amber-400/35 px-4 py-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/15 hover:text-white disabled:opacity-60"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent-hex)]" />
+                      <span>
+                        {launchingGame
+                          ? "Opening Game..."
+                          : "Festive Game (Guess Santa)"}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
