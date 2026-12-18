@@ -280,4 +280,75 @@ describe("Secret Santa Constrained Solver", () => {
       })
     ).rejects.toThrow(ApiError);
   });
+
+  it("unlocks clues one-by-one, persists state, and locks at 0 hearts", async () => {
+    await santaApi.launchDemoRoom();
+    const initial = await santaApi.getParticipantSelfView("DEMO-26", "p_aarav");
+    expect(initial).not.toBeNull();
+    expect(initial!.incomingSantaClues.totalClues).toBe(3);
+    expect(initial!.incomingSantaClues.guessState.unlockedCount).toBe(0);
+    expect(initial!.incomingSantaClues.unlockedClues).toEqual([]);
+
+    // Unlock clue 1, 2, 3 sequentially
+    const u1 = await santaApi.guessSanta("DEMO-26", "p_aarav", "unlock");
+    expect(u1.self!.incomingSantaClues.guessState.unlockedCount).toBe(1);
+    expect(u1.self!.incomingSantaClues.unlockedClues.length).toBe(1);
+
+    const u2 = await santaApi.guessSanta("DEMO-26", "p_aarav", "unlock");
+    expect(u2.self!.incomingSantaClues.guessState.unlockedCount).toBe(2);
+    expect(u2.self!.incomingSantaClues.unlockedClues.length).toBe(2);
+
+    const u3 = await santaApi.guessSanta("DEMO-26", "p_aarav", "unlock");
+    expect(u3.self!.incomingSantaClues.guessState.unlockedCount).toBe(3);
+    expect(u3.self!.incomingSantaClues.unlockedClues.length).toBe(3);
+
+    // Extra unlock clamps at totalClues (3)
+    const u4 = await santaApi.guessSanta("DEMO-26", "p_aarav", "unlock");
+    expect(u4.self!.incomingSantaClues.guessState.unlockedCount).toBe(3);
+
+    // Persists across fresh self-view fetch
+    const persisted = await santaApi.getParticipantSelfView("DEMO-26", "p_aarav");
+    expect(persisted!.incomingSantaClues.guessState.unlockedCount).toBe(3);
+    expect(persisted!.incomingSantaClues.unlockedClues.length).toBe(3);
+
+    // Create a room with 0 clues and deterministic Santa (E -> A) to test 0-clue & 0-heart locks
+    const { room, hostId } = await santaApi.createRoom({
+      code: "CLUE-0",
+      title: "Clue Test",
+      hostName: "A",
+      maxPlayers: 5,
+    });
+    const j1 = await santaApi.joinRoom(room.code, { name: "B" });
+    const j2 = await santaApi.joinRoom(room.code, { name: "C" });
+    const j3 = await santaApi.joinRoom(room.code, { name: "D" });
+    await santaApi.joinRoom(room.code, { name: "E" });
+    await santaApi.addExclusion(room.code, {
+      fromId: j1.participantId,
+      toId: hostId,
+      direction: "directed",
+    });
+    await santaApi.addExclusion(room.code, {
+      fromId: j2.participantId,
+      toId: hostId,
+      direction: "directed",
+    });
+    await santaApi.addExclusion(room.code, {
+      fromId: j3.participantId,
+      toId: hostId,
+      direction: "directed",
+    });
+    await santaApi.runDraw(room.code);
+
+    const zeroAttempt = await santaApi.guessSanta(room.code, hostId, "unlock");
+    expect(zeroAttempt.self!.incomingSantaClues.totalClues).toBe(0);
+    expect(zeroAttempt.self!.incomingSantaClues.guessState.unlockedCount).toBe(0);
+
+    // 3 deterministic wrong guesses (B, C, D) -> 0 hearts left & failed
+    await santaApi.guessSanta(room.code, hostId, "guess", j1.participantId);
+    await santaApi.guessSanta(room.code, hostId, "guess", j2.participantId);
+    const thirdWrong = await santaApi.guessSanta(room.code, hostId, "guess", j3.participantId);
+    expect(thirdWrong.correct).toBe(false);
+    expect(thirdWrong.self!.incomingSantaClues.guessState.heartsLeft).toBe(0);
+    expect(thirdWrong.self!.incomingSantaClues.guessState.failed).toBe(true);
+  });
 });

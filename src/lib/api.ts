@@ -207,13 +207,20 @@ export function projectParticipantSelfView(
   const pairKeyIn = santaId ? `${santaId}->${participantId}` : "";
 
   const incomingCluesRaw = santaId ? room.cluesByGiver[santaId] ?? [] : [];
-  const guessState: GuessState = room.guessByReceiver[participantId] ?? {
+  const nonEmptyClues = incomingCluesRaw
+    .map((c) => String(c ?? "").trim())
+    .filter((c) => c.length > 0);
+  const rawGuessState: GuessState = room.guessByReceiver[participantId] ?? {
     unlockedCount: 0,
     heartsLeft: 3,
     guesses: [],
     solved: false,
     failed: false,
     score: 0,
+  };
+  const guessState: GuessState = {
+    ...rawGuessState,
+    unlockedCount: Math.min(rawGuessState.unlockedCount, nonEmptyClues.length),
   };
 
   return {
@@ -233,8 +240,8 @@ export function projectParticipantSelfView(
     cluesWrittenForReceiver: room.cluesByGiver[participantId] ?? ["", "", ""],
     whisperToReceiver: pairKeyOut ? room.whispersByPair[pairKeyOut] ?? [] : [],
     incomingSantaClues: {
-      unlockedClues: incomingCluesRaw.slice(0, guessState.unlockedCount),
-      totalClues: incomingCluesRaw.filter((c) => c.trim().length > 0).length,
+      unlockedClues: nonEmptyClues.slice(0, guessState.unlockedCount),
+      totalClues: nonEmptyClues.length,
       guessState,
       candidates: room.participants
         .filter((p) => p.id !== participantId && p.status !== "DROPPED")
@@ -544,38 +551,37 @@ async function seedRemoteDemoRoom(demoCode = "DEMO-26"): Promise<BlindRoomView> 
     });
   }
 
-  await Promise.all(
-    seed.participants.map(async (p) => {
-      const realId = idBySeedId.get(p.id);
-      if (!realId) return;
-      if (p.vibeTags) {
-        await remoteFetch(`/rooms/${demoCode}/vibe`, {
-          method: "PUT",
-          body: JSON.stringify({ participantId: realId, vibeTags: p.vibeTags }),
-        });
-      }
-      if (p.wishlist.length > 0) {
-        await remoteFetch(`/rooms/${demoCode}/wishlist`, {
-          method: "PUT",
-          body: JSON.stringify({ participantId: realId, wishlist: p.wishlist }),
-        });
-      }
-      const clues = seed.cluesByGiver[p.id];
-      if (clues) {
-        await remoteFetch(`/rooms/${demoCode}/clues`, {
-          method: "PUT",
-          body: JSON.stringify({ giverId: realId, clues }),
-        });
-      }
-      const status = seed.giftStatusByGiver[p.id];
-      if (status && status !== "CLAIMED") {
-        await remoteFetch(`/rooms/${demoCode}/gift-status`, {
-          method: "PUT",
-          body: JSON.stringify({ giverId: realId, status }),
-        });
-      }
-    })
-  );
+  // Sequential updates prevent DynamoDB single-item last-writer-wins races
+  for (const p of seed.participants) {
+    const realId = idBySeedId.get(p.id);
+    if (!realId) continue;
+    if (p.vibeTags) {
+      await remoteFetch(`/rooms/${demoCode}/vibe`, {
+        method: "PUT",
+        body: JSON.stringify({ participantId: realId, vibeTags: p.vibeTags }),
+      });
+    }
+    if (p.wishlist.length > 0) {
+      await remoteFetch(`/rooms/${demoCode}/wishlist`, {
+        method: "PUT",
+        body: JSON.stringify({ participantId: realId, wishlist: p.wishlist }),
+      });
+    }
+    const clues = seed.cluesByGiver[p.id];
+    if (clues) {
+      await remoteFetch(`/rooms/${demoCode}/clues`, {
+        method: "PUT",
+        body: JSON.stringify({ giverId: realId, clues }),
+      });
+    }
+    const status = seed.giftStatusByGiver[p.id];
+    if (status && status !== "CLAIMED") {
+      await remoteFetch(`/rooms/${demoCode}/gift-status`, {
+        method: "PUT",
+        body: JSON.stringify({ giverId: realId, status }),
+      });
+    }
+  }
 
   const drawRes = await remoteFetch<{ room: BlindRoomView; ok: boolean }>(
     `/rooms/${demoCode}/draw`,
@@ -1156,15 +1162,27 @@ export const santaApi = {
       score: 0,
     };
 
+    const incomingCluesRaw = santaId ? room.cluesByGiver[santaId] ?? [] : [];
+    const totalClues = incomingCluesRaw.filter(
+      (c) => String(c ?? "").trim().length > 0
+    ).length;
+
     let correct: boolean | undefined;
 
-    if (action === "unlock" && !state.solved && !state.failed) {
-      state.unlockedCount = Math.min(3, state.unlockedCount + 1);
+    if (
+      action === "unlock" &&
+      !state.solved &&
+      !state.failed &&
+      state.heartsLeft > 0 &&
+      totalClues > 0
+    ) {
+      state.unlockedCount = Math.min(totalClues, state.unlockedCount + 1);
     } else if (
       action === "guess" &&
       guessedGiverId &&
       !state.solved &&
       !state.failed &&
+      state.heartsLeft > 0 &&
       santaId
     ) {
       if (!state.guesses.includes(guessedGiverId)) {

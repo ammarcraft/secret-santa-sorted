@@ -91,6 +91,7 @@ export function ParticipantViewPanel({
     () => selfView?.incomingSantaClues.candidates[0]?.id ?? ""
   );
   const [guessFeedback, setGuessFeedback] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   if (!selfView) {
     return (
@@ -176,6 +177,27 @@ export function ParticipantViewPanel({
 
   const incoming = selfView.incomingSantaClues;
   const guessState = incoming.guessState;
+  const totalClues = incoming.totalClues;
+  const unlockedCount = Math.min(guessState.unlockedCount, totalClues);
+  const outOfHearts = guessState.heartsLeft <= 0 || guessState.failed;
+  const canUnlock =
+    selfView.hasDraw &&
+    totalClues > 0 &&
+    unlockedCount < totalClues &&
+    !guessState.solved &&
+    !outOfHearts &&
+    !unlocking;
+
+  const handleUnlockNextClue = async () => {
+    if (!canUnlock) return;
+    setUnlocking(true);
+    playFrostChime("click", soundEnabled);
+    try {
+      await onGuessSanta("unlock");
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -718,57 +740,91 @@ export function ParticipantViewPanel({
                 <span className="font-mono-code text-[10px] font-bold tracking-wider text-emerald-300">
                   UNMASK YOUR SANTA
                 </span>
-                <span className="font-mono-code text-[10px] text-white/60">
-                  {guessState.unlockedCount}/3 CLUES
+                <span className="font-mono-code text-[10px] text-white/75">
+                  {totalClues === 0
+                    ? "0 CLUES READY"
+                    : `${unlockedCount}/${totalClues} UNLOCKED`}
                 </span>
               </div>
 
-              <div className="space-y-2">
-                {[0, 1, 2].map((idx) => {
-                  const unlockedText = incoming.unlockedClues[idx];
-                  return (
-                    <div
-                      key={idx}
-                      className={`rounded-xl border px-3 py-2 text-xs ${
-                        unlockedText !== undefined
-                          ? "border-amber-400/35 bg-amber-500/10 text-white"
-                          : "border-white/10 bg-black/30 text-white/45"
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 font-mono-code text-[10px] opacity-80">
-                        {unlockedText !== undefined ? (
-                          <Unlock className="h-3 w-3 text-amber-300" />
-                        ) : (
-                          <Lock className="h-3 w-3" />
-                        )}
-                        CLUE 0{idx + 1}
+              {selfView.hasDraw && totalClues === 0 ? (
+                <div className="rounded-xl border border-white/10 bg-black/30 px-3 py-4 text-center text-xs text-white/65">
+                  Your Santa hasn&apos;t left clues yet.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {Array.from({ length: totalClues }, (_, idx) => {
+                    const unlockedText = incoming.unlockedClues[idx];
+                    const isUnlocked = unlockedText !== undefined;
+                    const isNextLocked = !isUnlocked && idx === unlockedCount;
+
+                    if (!isUnlocked && canUnlock) {
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={handleUnlockNextClue}
+                          className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                            isNextLocked
+                              ? "border-amber-400/40 bg-amber-500/10 text-white/85 hover:border-amber-300 hover:bg-amber-500/20"
+                              : "border-white/15 bg-black/30 text-white/55 hover:border-amber-400/35 hover:text-white/80"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-mono-code text-[10px] opacity-85">
+                            <Lock className="h-3 w-3 text-amber-300" />
+                            CLUE 0{idx + 1}
+                          </div>
+                          <div className="mt-1">
+                            {isNextLocked
+                              ? "Locked — tap here or Unlock Clue"
+                              : "Locked"}
+                          </div>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={idx}
+                        className={`rounded-xl border px-3 py-2 text-xs ${
+                          isUnlocked
+                            ? "border-amber-400/45 bg-amber-500/15 text-white"
+                            : "border-white/10 bg-black/30 text-white/45"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-mono-code text-[10px] opacity-80">
+                          {isUnlocked ? (
+                            <Unlock className="h-3 w-3 text-amber-300" />
+                          ) : (
+                            <Lock className="h-3 w-3" />
+                          )}
+                          CLUE 0{idx + 1}
+                        </div>
+                        <div className="mt-1">
+                          {isUnlocked
+                            ? unlockedText
+                            : outOfHearts
+                            ? "Locked (0 hearts left)"
+                            : "Locked"}
+                        </div>
                       </div>
-                      <div className="mt-1">
-                        {unlockedText !== undefined
-                          ? unlockedText || "No clue written yet."
-                          : "Locked — tap Unlock Clue"}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={
-                    !selfView.hasDraw ||
-                    guessState.unlockedCount >= 3 ||
-                    guessState.solved ||
-                    guessState.failed
-                  }
-                  onClick={async () => {
-                    playFrostChime("click", soundEnabled);
-                    await onGuessSanta("unlock");
-                  }}
-                  className="frost-pill flex-1 rounded-xl py-2 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-40"
+                  disabled={!canUnlock}
+                  onClick={handleUnlockNextClue}
+                  className="flex-1 rounded-xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-bold text-amber-100 transition hover:border-amber-300 hover:bg-amber-500/30 cursor-pointer disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-black/20 disabled:text-white/40"
                 >
-                  Unlock Clue
+                  {unlocking
+                    ? "Unlocking..."
+                    : totalClues > 0 && unlockedCount >= totalClues
+                    ? "All Clues Unlocked"
+                    : "Unlock Clue"}
                 </button>
               </div>
 
@@ -777,9 +833,9 @@ export function ParticipantViewPanel({
                   value={effectiveSuspectId}
                   onChange={(e) => setSelectedSuspectId(e.target.value)}
                   disabled={
-                    !selfView.hasDraw || guessState.solved || guessState.failed
+                    !selfView.hasDraw || guessState.solved || outOfHearts
                   }
-                  className="frost-input flex-1 rounded-xl px-2.5 py-2 text-xs"
+                  className="frost-input flex-1 rounded-xl px-2.5 py-2 text-xs disabled:opacity-45"
                 >
                   {incoming.candidates.map((c) => (
                     <option key={c.id} value={c.id} className="bg-zinc-900">
@@ -792,30 +848,30 @@ export function ParticipantViewPanel({
                   disabled={
                     !selfView.hasDraw ||
                     guessState.solved ||
-                    guessState.failed ||
+                    outOfHearts ||
                     !effectiveSuspectId
                   }
                   onClick={handleGuessSubmit}
-                  className="cta-primary rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-40"
+                  className="cta-primary rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Guess
                 </button>
               </div>
 
-              {(guessFeedback || guessState.solved || guessState.failed) && (
+              {(guessFeedback || guessState.solved || outOfHearts) && (
                 <div
                   className={`rounded-xl px-3 py-2 text-xs font-semibold ${
                     guessState.solved
                       ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
-                      : guessState.failed
+                      : outOfHearts
                       ? "bg-rose-500/20 text-rose-200 border border-rose-400/40"
                       : "bg-amber-500/15 text-amber-200"
                   }`}
                 >
                   {guessState.solved
                     ? `Solved! +${guessState.score} pts`
-                    : guessState.failed
-                    ? "Out of hearts! Wait for gift unwrap day."
+                    : outOfHearts
+                    ? "0 hearts left — you can't unlock clues or guess until you get a lifeline or gift unwrap day."
                     : guessFeedback}
                 </div>
               )}

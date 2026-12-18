@@ -245,13 +245,20 @@ export function projectParticipantSelfView(room, participantId) {
     (g) => room.assignments[g] === participantId
   );
   const incomingCluesRaw = santaId ? room.cluesByGiver?.[santaId] || [] : [];
-  const guessState = room.guessByReceiver?.[participantId] || {
+  const nonEmptyClues = incomingCluesRaw
+    .map((c) => String(c ?? "").trim())
+    .filter((c) => c.length > 0);
+  const rawGuessState = room.guessByReceiver?.[participantId] || {
     unlockedCount: 0,
     heartsLeft: 3,
     guesses: [],
     solved: false,
     failed: false,
     score: 0,
+  };
+  const guessState = {
+    ...rawGuessState,
+    unlockedCount: Math.min(rawGuessState.unlockedCount || 0, nonEmptyClues.length),
   };
 
   return {
@@ -273,8 +280,8 @@ export function projectParticipantSelfView(room, participantId) {
       ? room.whispersByPair?.[`${participantId}->${receiverId}`] || []
       : [],
     incomingSantaClues: {
-      unlockedClues: incomingCluesRaw.slice(0, guessState.unlockedCount),
-      totalClues: incomingCluesRaw.filter((c) => c.trim().length > 0).length,
+      unlockedClues: nonEmptyClues.slice(0, guessState.unlockedCount),
+      totalClues: nonEmptyClues.length,
       guessState,
       candidates: (room.participants || [])
         .filter((p) => p.id !== participantId && p.status !== "DROPPED")

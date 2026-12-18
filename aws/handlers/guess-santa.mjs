@@ -33,14 +33,26 @@ export const handler = withErrorHandling("GuessSanta", async (event) => {
     score: 0,
   };
 
+  const incomingCluesRaw = santaId ? room.cluesByGiver?.[santaId] || [] : [];
+  const totalClues = incomingCluesRaw.filter(
+    (c) => String(c ?? "").trim().length > 0
+  ).length;
+
   let correct;
-  if (action === "unlock" && !state.solved && !state.failed) {
-    state.unlockedCount = Math.min(3, state.unlockedCount + 1);
+  if (
+    action === "unlock" &&
+    !state.solved &&
+    !state.failed &&
+    state.heartsLeft > 0 &&
+    totalClues > 0
+  ) {
+    state.unlockedCount = Math.min(totalClues, state.unlockedCount + 1);
   } else if (
     action === "guess" &&
     guessedGiverId &&
     !state.solved &&
     !state.failed &&
+    state.heartsLeft > 0 &&
     santaId
   ) {
     if (!state.guesses.includes(guessedGiverId)) state.guesses.push(guessedGiverId);
