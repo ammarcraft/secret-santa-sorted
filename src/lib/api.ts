@@ -21,6 +21,15 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "";
 const STORAGE_PREFIX = "sss_room_v1_";
 const memoryStore = new Map<string, SecretRoomRecord>();
 
+export const MIN_PLAYERS = 3;
+export const MAX_PLAYERS = 24;
+
+export function clampMaxPlayers(value: unknown, fallback = 6): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, fallback));
+  return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(num)));
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -148,11 +157,18 @@ export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
     ? "DRAW_ACTIVE"
     : "WAITING";
 
+  const activeCount = room.participants.filter((p) => p.status !== "DROPPED").length;
+  const maxPlayers = clampMaxPlayers(
+    room.maxPlayers ?? room.seatCapacity,
+    Math.max(6, activeCount)
+  );
+
   return {
     code: room.code,
     title: room.title,
     exchangeDate: room.exchangeDate,
-    seatCapacity: room.seatCapacity,
+    maxPlayers,
+    seatCapacity: maxPlayers,
     budget: room.budget,
     status,
     participants: room.participants,
@@ -408,6 +424,7 @@ export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
     code: code.toUpperCase(),
     title: "Winter Hostel & Campus Crew",
     exchangeDate: "DEC 25",
+    maxPlayers: 6,
     seatCapacity: 6,
     budget: {
       preset: "campus",
@@ -622,6 +639,7 @@ export const santaApi = {
     title: string;
     hostName: string;
     hostHandle?: string;
+    maxPlayers?: number;
     seatCapacity?: number;
     budget?: BudgetConfig;
   }): Promise<{ room: BlindRoomView; hostId: string }> {
@@ -630,10 +648,29 @@ export const santaApi = {
       `SANTA-${Math.floor(10 + Math.random() * 89)}`
     ).toUpperCase();
 
+    const requestedMax = input.maxPlayers ?? input.seatCapacity;
+    if (
+      requestedMax !== undefined &&
+      (!Number.isFinite(Number(requestedMax)) ||
+        Number(requestedMax) < MIN_PLAYERS ||
+        Number(requestedMax) > MAX_PLAYERS)
+    ) {
+      throw new ApiError(
+        400,
+        `Group size must be between ${MIN_PLAYERS} and ${MAX_PLAYERS} players.`
+      );
+    }
+    const maxPlayers = clampMaxPlayers(requestedMax, 6);
+
     if (API_BASE) {
       return remoteFetch<{ room: BlindRoomView; hostId: string }>("/rooms", {
         method: "POST",
-        body: JSON.stringify({ ...input, code }),
+        body: JSON.stringify({
+          ...input,
+          code,
+          maxPlayers,
+          seatCapacity: maxPlayers,
+        }),
       });
     }
 
@@ -642,7 +679,8 @@ export const santaApi = {
       code,
       title: input.title.trim() || "Secret Santa Circle",
       exchangeDate: "DEC 25",
-      seatCapacity: input.seatCapacity ?? 6,
+      maxPlayers,
+      seatCapacity: maxPlayers,
       budget: input.budget ?? {
         preset: "campus",
         amountInr: 500,
@@ -707,6 +745,23 @@ export const santaApi = {
       return { room: projectBlindRoomView(room), participantId: existing.id };
     }
 
+    const activeCount = room.participants.filter(
+      (p) => p.status !== "DROPPED"
+    ).length;
+    const maxPlayers = clampMaxPlayers(
+      room.maxPlayers ?? room.seatCapacity,
+      Math.max(6, activeCount)
+    );
+    room.maxPlayers = maxPlayers;
+    room.seatCapacity = maxPlayers;
+
+    if (activeCount >= maxPlayers) {
+      throw new ApiError(
+        409,
+        `Room is full (${activeCount} of ${maxPlayers} seats filled).`
+      );
+    }
+
     const participantId = uid("p");
     room.participants.push({
       id: participantId,
@@ -715,9 +770,6 @@ export const santaApi = {
       status: "READY",
       wishlist: [],
     });
-    if (room.participants.length > room.seatCapacity) {
-      room.seatCapacity = room.participants.length;
-    }
     appendAudit(room, "MEMBER_JOINED", `${trimmed} joined the circle.`);
     writeLocalRoom(room);
     return { room: projectBlindRoomView(room), participantId };

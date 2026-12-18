@@ -1,4 +1,5 @@
 import {
+  clampMaxPlayers,
   getRoomItem,
   json,
   parseBody,
@@ -32,6 +33,20 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
     return json(200, { room: projectBlindRoomView(room), participantId: existing.id });
   }
 
+  const activeCount = room.participants.filter((p) => p.status !== "DROPPED").length;
+  const maxPlayers = clampMaxPlayers(
+    room.maxPlayers ?? room.seatCapacity,
+    Math.max(6, activeCount)
+  );
+  room.maxPlayers = maxPlayers;
+  room.seatCapacity = maxPlayers;
+
+  if (activeCount >= maxPlayers) {
+    return json(409, {
+      error: `Room is full (${activeCount} of ${maxPlayers} seats filled).`,
+    });
+  }
+
   const participantId = uid("p");
   const nextParticipant = {
     id: participantId,
@@ -44,7 +59,6 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
   }
 
   room.participants.push(nextParticipant);
-  room.seatCapacity = Math.max(room.seatCapacity || 6, room.participants.length);
   room.auditTimeline.unshift({
     id: uid("evt"),
     timestamp: new Date().toISOString(),

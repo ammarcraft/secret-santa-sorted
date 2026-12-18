@@ -262,6 +262,12 @@ export default function RoomWorkspacePage() {
                   <Copy className="h-3 w-3 text-[var(--accent-hex)]" />
                 )}
               </button>
+              {room && (
+                <span className="frost-pill font-mono-code rounded-full px-3 py-1 text-xs text-[var(--text-secondary)]">
+                  {room.participants.filter((p) => p.status !== "DROPPED").length} of{" "}
+                  {room.maxPlayers ?? room.seatCapacity ?? 6} seats filled
+                </span>
+              )}
             </div>
             <h1 className="font-display text-2xl text-white sm:text-3xl">
               {room?.title ?? "Loading Circle..."}

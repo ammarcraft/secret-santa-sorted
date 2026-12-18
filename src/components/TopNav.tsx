@@ -87,7 +87,7 @@ export function TopNav({ roomCode = "SANTA-26" }: { roomCode?: string }) {
           </button>
 
           {themeMenuOpen && (
-            <div className="frost-card absolute right-0 mt-2 w-52 rounded-2xl p-1.5 shadow-2xl">
+            <div className="frost-card animate-modal-enter absolute right-0 mt-2 w-52 rounded-2xl p-1.5 shadow-2xl">
               {THEME_ORDER.map((id) => {
                 const preset = THEME_PRESETS[id];
                 const active = id === themeId;

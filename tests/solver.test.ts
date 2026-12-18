@@ -4,6 +4,7 @@ import {
   isSingleHamiltonianCycle,
   repairDropout,
 } from "../src/lib/solver";
+import { santaApi, ApiError } from "../src/lib/api";
 import type { AssignmentMap, ExclusionRule, Participant } from "../src/lib/types";
 
 function makeParticipants(names: string[]): Participant[] {
@@ -212,5 +213,71 @@ describe("Secret Santa Constrained Solver", () => {
       p.id === "p4" ? { ...p, status: "DROPPED" as const } : p
     );
     assertValidDerangement(secondRepair.nextAssignments!, afterSecond, exclusions);
+  });
+
+  it.each([3, 6, 12, 24])(
+    "handles constrained draws and dropout repair for %i participants",
+    (count) => {
+      const participants = makeParticipants(
+        Array.from({ length: count }, (_, i) => `Friend_${i + 1}`)
+      );
+      const exclusions: ExclusionRule[] =
+        count >= 4
+          ? [
+              {
+                id: "ex1",
+                fromId: "p1",
+                toId: "p2",
+                direction: "mutual",
+                label: "Couples",
+              },
+            ]
+          : [];
+
+      const draw = generateConstrainedDraw(participants, exclusions);
+      expect(draw.ok).toBe(true);
+      expect(draw.isHamiltonianCycle).toBe(true);
+      assertValidDerangement(draw.assignments!, participants, exclusions);
+
+      if (count > 3) {
+        const repair = repairDropout(
+          draw.assignments!,
+          `p${count}`,
+          participants,
+          exclusions
+        );
+        expect(repair.ok).toBe(true);
+        const remaining = participants.slice(0, count - 1);
+        assertValidDerangement(repair.nextAssignments!, remaining, exclusions);
+      }
+    }
+  );
+
+  it("enforces dynamic maxPlayers (3..24) and rejects joins when full", async () => {
+    const { room } = await santaApi.createRoom({
+      code: "CAP-12",
+      title: "12-Friend Circle",
+      hostName: "Host",
+      maxPlayers: 4,
+    });
+    expect(room.maxPlayers).toBe(4);
+
+    await santaApi.joinRoom("CAP-12", { name: "Two" });
+    await santaApi.joinRoom("CAP-12", { name: "Three" });
+    const full = await santaApi.joinRoom("CAP-12", { name: "Four" });
+    expect(full.room.participants.length).toBe(4);
+
+    await expect(
+      santaApi.joinRoom("CAP-12", { name: "Five" })
+    ).rejects.toThrow(ApiError);
+
+    await expect(
+      santaApi.createRoom({
+        code: "TOO-BIG",
+        title: "Too Big",
+        hostName: "Host",
+        maxPlayers: 30,
+      })
+    ).rejects.toThrow(ApiError);
   });
 });

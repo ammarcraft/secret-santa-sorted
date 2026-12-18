@@ -8,6 +8,7 @@ import {
   Copy,
   Edit3,
   MessageSquareShare,
+  Minus,
   Plus,
   Sparkles,
   Users,
@@ -15,8 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { TopNav } from "@/components/TopNav";
-import { PixelSnowCap } from "@/components/PixelSnowCap";
-import { santaApi } from "@/lib/api";
+import { clampMaxPlayers, MAX_PLAYERS, MIN_PLAYERS, santaApi } from "@/lib/api";
 import { useThemeSettings } from "@/components/ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
 
@@ -57,6 +57,7 @@ export default function LandingPage() {
   const [formHostName, setFormHostName] = useState("Aarav");
   const [formRoomTitle, setFormRoomTitle] = useState("Hostel Secret Santa");
   const [formRoomCode, setFormRoomCode] = useState("SANTA-26");
+  const [formMaxPlayers, setFormMaxPlayers] = useState(6);
   const [formBudget, setFormBudget] = useState(500);
   const [submitting, setSubmitting] = useState(false);
 
@@ -129,20 +130,19 @@ export default function LandingPage() {
     playFrostChime("click", soundEnabled);
     try {
       if (modalMode === "create") {
+        const validatedMax = clampMaxPlayers(formMaxPlayers, 6);
         const { room, hostId } = await santaApi.createRoom({
           code: formRoomCode,
           title: formRoomTitle,
           hostName: formHostName,
-          seatCapacity,
+          maxPlayers: validatedMax,
+          seatCapacity: validatedMax,
           budget: {
             preset: formBudget === 300 ? "hostel" : formBudget === 500 ? "campus" : formBudget === 1000 ? "remote" : "custom",
             amountInr: formBudget,
             includeShippingBuffer: false,
           },
         });
-        for (const m of members.slice(1)) {
-          await santaApi.joinRoom(room.code, { name: m.name, handle: m.handle });
-        }
         if (typeof window !== "undefined") {
           window.localStorage.setItem(`sss_active_user_${room.code}`, hostId);
         }
@@ -194,7 +194,7 @@ export default function LandingPage() {
               </p>
             </div>
 
-            {/* 3-Column Translucent Summary Strip with Stepped Pixel Snow-Caps */}
+            {/* 3-Column Translucent Summary Strip with Real Accumulating Snow Ledges */}
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 pt-2">
               {[
                 { label: "BUDGET", value: "₹500", sub: "INR · +₹100 OPT" },
@@ -203,9 +203,10 @@ export default function LandingPage() {
               ].map((item) => (
                 <div
                   key={item.label}
+                  data-snow-ledge="true"
+                  data-snow-inset="10"
                   className="frost-card relative rounded-2xl px-4 py-4"
                 >
-                  <PixelSnowCap />
                   <div className="font-mono-code text-[10px] font-semibold tracking-[0.16em] text-[var(--text-secondary)] opacity-80">
                     {item.label}
                   </div>
@@ -222,9 +223,11 @@ export default function LandingPage() {
 
           {/* Right Column: Floating Frosted Glass Room Card */}
           <section className="lg:col-span-5">
-            <div className="frost-card relative overflow-visible rounded-3xl">
-              <PixelSnowCap />
-
+            <div
+              data-snow-ledge="true"
+              data-snow-inset="14"
+              className="frost-card relative overflow-visible rounded-3xl"
+            >
               {/* Solid Top Status Strip */}
               <div
                 className="flex items-center justify-between rounded-t-[23px] px-5 py-2.5 text-xs font-semibold text-white"
@@ -405,8 +408,7 @@ export default function LandingPage() {
       {/* Create / Join Room Frosted Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
-          <div className="frost-card relative w-full max-w-md rounded-3xl p-6">
-            <PixelSnowCap />
+          <div className="frost-card animate-modal-enter relative w-full max-w-md rounded-3xl p-6">
             <div className="flex items-center justify-between pb-4">
               <div className="flex gap-2">
                 <button
@@ -482,6 +484,78 @@ export default function LandingPage() {
                       className="frost-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                     />
                   </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="font-mono-code text-[11px] text-[var(--text-secondary)]">
+                        GROUP SIZE / TOTAL SEATS
+                      </label>
+                      <span className="font-mono-code text-[11px] text-[var(--accent-hex)]">
+                        MIN {MIN_PLAYERS} · MAX {MAX_PLAYERS}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormMaxPlayers((n) => Math.max(MIN_PLAYERS, n - 1))
+                        }
+                        aria-label="Decrease group size"
+                        className="frost-pill flex h-10 w-10 items-center justify-center rounded-xl text-white hover:bg-white/15"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+
+                      <input
+                        type="number"
+                        min={MIN_PLAYERS}
+                        max={MAX_PLAYERS}
+                        value={formMaxPlayers}
+                        onChange={(e) => {
+                          const raw = Number(e.target.value);
+                          if (!Number.isNaN(raw)) {
+                            setFormMaxPlayers(
+                              Math.min(MAX_PLAYERS, Math.max(1, Math.round(raw)))
+                            );
+                          }
+                        }}
+                        onBlur={() =>
+                          setFormMaxPlayers((n) => clampMaxPlayers(n, 6))
+                        }
+                        aria-label="Group size"
+                        className="frost-input font-mono-code h-10 flex-1 rounded-xl text-center text-sm font-bold"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormMaxPlayers((n) => Math.min(MAX_PLAYERS, n + 1))
+                        }
+                        aria-label="Increase group size"
+                        className="frost-pill flex h-10 w-10 items-center justify-center rounded-xl text-white hover:bg-white/15"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                      {[4, 6, 8, 12, 16, 24].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setFormMaxPlayers(preset)}
+                          className={`font-mono-code rounded-lg border py-1.5 text-[11px] font-bold transition ${
+                            formMaxPlayers === preset
+                              ? "border-[var(--accent-hex)] bg-amber-500/25 text-white"
+                              : "border-white/15 bg-black/20 text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div>
                     <label className="font-mono-code mb-1 block text-[11px] text-[var(--text-secondary)]">
                       BUDGET (INR)

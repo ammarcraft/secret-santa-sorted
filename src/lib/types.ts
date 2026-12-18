@@ -134,6 +134,7 @@ export interface BlindRoomView {
   code: string;
   title: string;
   exchangeDate: string;
+  maxPlayers: number;
   seatCapacity: number;
   budget: BudgetConfig;
   status: "WAITING" | "DRAW_ACTIVE" | "CONFLICT";
@@ -183,6 +184,7 @@ export interface SecretRoomRecord {
   code: string;
   title: string;
   exchangeDate: string;
+  maxPlayers: number;
   seatCapacity: number;
   budget: BudgetConfig;
   participants: Participant[];

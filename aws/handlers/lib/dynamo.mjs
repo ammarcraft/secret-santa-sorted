@@ -111,6 +111,14 @@ export function withErrorHandling(name, fn) {
   };
 }
 
+export function clampMaxPlayers(value, fallback = 6) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return Math.min(24, Math.max(3, fallback));
+  }
+  return Math.min(24, Math.max(3, Math.round(num)));
+}
+
 export function uid(prefix) {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -176,11 +184,20 @@ export function projectBlindRoomView(room) {
     ? "DRAW_ACTIVE"
     : "WAITING";
 
+  const activeCount = (room.participants || []).filter(
+    (p) => p.status !== "DROPPED"
+  ).length;
+  const maxPlayers = clampMaxPlayers(
+    room.maxPlayers ?? room.seatCapacity,
+    Math.max(6, activeCount)
+  );
+
   return {
     code: room.code,
     title: room.title,
     exchangeDate: room.exchangeDate,
-    seatCapacity: room.seatCapacity,
+    maxPlayers,
+    seatCapacity: maxPlayers,
     budget: room.budget,
     status,
     participants: room.participants || [],

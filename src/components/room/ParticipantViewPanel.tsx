@@ -25,7 +25,6 @@ import type {
   VibeTags,
   WishlistItem,
 } from "@/lib/types";
-import { PixelSnowCap } from "@/components/PixelSnowCap";
 import { triggerSnowburst } from "@/components/SnowCanvas";
 import { useThemeSettings } from "@/components/ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
@@ -212,9 +211,11 @@ export function ParticipantViewPanel({
       {/* Top Grid: Ice-Break Gift Unwrap Reveal + Gift Progress + Whisper Q&A */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Ice-Break Gift Unwrap Card */}
-        <div className="frost-card relative overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5">
-          <PixelSnowCap />
-
+        <div
+          data-snow-ledge="true"
+          data-snow-inset="14"
+          className="frost-card relative overflow-hidden rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Gift className="h-4 w-4 text-[var(--accent-hex)]" />

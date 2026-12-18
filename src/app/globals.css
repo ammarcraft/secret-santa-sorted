@@ -2,9 +2,10 @@
 
 :root {
   --canvas-bg: #1A0508;
-  --orb-1: #7D1826;
-  --orb-2: #B91C1C;
-  --orb-3: #E11D48;
+  --orb-1: rgba(185, 28, 28, 0.56);
+  --orb-2: rgba(225, 29, 72, 0.44);
+  --orb-3: rgba(217, 119, 6, 0.34);
+  --orb-4: rgba(20, 83, 45, 0.36);
   --glass-bg: rgba(255, 240, 242, 0.08);
   --glass-bg-strong: rgba(255, 240, 242, 0.13);
   --glass-blur: 20px;
@@ -34,7 +35,8 @@ body {
   background-color: var(--canvas-bg);
   color: var(--text-primary);
   font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
-  transition: background-color 0.35s ease, color 0.25s ease;
+  transition: background-color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .font-display {
@@ -52,6 +54,9 @@ body {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
   border: 1px solid var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 54px rgba(0, 0, 0, 0.42);
+  transition: border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .frost-pill {
@@ -60,13 +65,18 @@ body {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
   border: 1px solid var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
+  transition: background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
 }
 
 .frost-input {
   background: rgba(0, 0, 0, 0.24);
   border: 1px solid var(--glass-border);
   color: var(--text-primary);
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition: border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .frost-input:focus {
@@ -79,7 +89,9 @@ body {
   background: linear-gradient(135deg, var(--cta-from), var(--cta-to));
   color: #ffffff;
   box-shadow: 0 10px 28px var(--cta-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.2s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cta-primary:hover {
@@ -88,11 +100,69 @@ body {
 }
 
 .cta-primary:active {
-  transform: translateY(0);
+  transform: translateY(0) scale(0.99);
 }
 
-.pixel-snow-cap-wrap {
-  display: var(--snow-caps-display);
+/* Living GPU-accelerated radial aurora waves (no per-frame blur filter) */
+@keyframes auroraDriftA {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.12);
+  }
+}
+
+@keyframes auroraDriftB {
+  0%, 100% {
+    transform: translate3d(5%, -4%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-8%, 7%, 0) scale(0.96);
+  }
+}
+
+@keyframes auroraDriftC {
+  0%, 100% {
+    transform: translate3d(-3%, 4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(9%, -6%, 0) scale(1.14);
+  }
+}
+
+.aurora-orb {
+  will-change: transform;
+  pointer-events: none;
+  border-radius: 9999px;
+  transform: translate3d(0, 0, 0);
+}
+
+.aurora-orb-a {
+  animation: auroraDriftA 22s ease-in-out infinite;
+}
+
+.aurora-orb-b {
+  animation: auroraDriftB 26s ease-in-out infinite;
+}
+
+.aurora-orb-c {
+  animation: auroraDriftC 28s ease-in-out infinite;
+}
+
+@keyframes modalEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-modal-enter {
+  animation: modalEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes edgePulse {
@@ -118,7 +188,6 @@ body {
   0% {
     transform: scale(1);
     opacity: 1;
-    filter: blur(0px);
   }
   40% {
     transform: scale(1.04) rotate(-1deg);
@@ -127,23 +196,24 @@ body {
   100% {
     transform: scale(1.12);
     opacity: 0;
-    filter: blur(8px);
   }
 }
 
 .animate-ice-shatter {
-  animation: iceShatter 0.45s ease-out forwards;
+  animation: iceShatter 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-@keyframes orbFloat {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
+@media (prefers-reduced-motion: reduce) {
+  .aurora-orb-a,
+  .aurora-orb-b,
+  .aurora-orb-c,
+  .animate-repaired-edge,
+  .animate-modal-enter {
+    animation: none !important;
   }
-  50% {
-    transform: translate3d(18px, -14px, 0) scale(1.05);
+  .frost-card,
+  .frost-pill,
+  .cta-primary {
+    transition: none !important;
   }
-}
-
-.ambient-orb {
-  animation: orbFloat 16s ease-in-out infinite;
 }

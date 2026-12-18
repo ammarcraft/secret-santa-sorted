@@ -12,6 +12,7 @@ export interface ThemePreset {
   orb1: string;
   orb2: string;
   orb3: string;
+  orb4: string;
   glassRgb: string;
   glassAlpha: number;
   blurPx: number;
@@ -50,9 +51,10 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     name: "Crimson Frost",
     swatch: "#DC2626",
     canvasBg: "#1A0508",
-    orb1: "#7D1826",
-    orb2: "#B91C1C",
-    orb3: "#E11D48",
+    orb1: "rgba(185, 28, 28, 0.56)",
+    orb2: "rgba(225, 29, 72, 0.44)",
+    orb3: "rgba(217, 119, 6, 0.34)",
+    orb4: "rgba(20, 83, 45, 0.36)",
     glassRgb: "255, 240, 242",
     glassAlpha: GLOBAL_THEME_DEFAULTS.glassAlpha,
     blurPx: GLOBAL_THEME_DEFAULTS.blurPx,
@@ -76,9 +78,10 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     name: "Midnight Chalet",
     swatch: "#38BDF8",
     canvasBg: "#080D18",
-    orb1: "#1E293B",
-    orb2: "#0369A1",
-    orb3: "#B45309",
+    orb1: "rgba(3, 105, 161, 0.52)",
+    orb2: "rgba(30, 58, 138, 0.52)",
+    orb3: "rgba(217, 119, 6, 0.34)",
+    orb4: "rgba(56, 189, 248, 0.28)",
     glassRgb: "226, 232, 240",
     glassAlpha: GLOBAL_THEME_DEFAULTS.glassAlpha,
     blurPx: GLOBAL_THEME_DEFAULTS.blurPx,
@@ -102,9 +105,10 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     name: "Evergreen Pine",
     swatch: "#10B981",
     canvasBg: "#07140E",
-    orb1: "#064E3B",
-    orb2: "#047857",
-    orb3: "#9F1239",
+    orb1: "rgba(5, 150, 105, 0.50)",
+    orb2: "rgba(13, 148, 136, 0.42)",
+    orb3: "rgba(217, 119, 6, 0.34)",
+    orb4: "rgba(159, 18, 57, 0.30)",
     glassRgb: "236, 253, 245",
     glassAlpha: GLOBAL_THEME_DEFAULTS.glassAlpha,
     blurPx: GLOBAL_THEME_DEFAULTS.blurPx,
@@ -128,9 +132,10 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     name: "Glacier Frost",
     swatch: "#22D3EE",
     canvasBg: "#0B1026",
-    orb1: "#1E1B4B",
-    orb2: "#0E7490",
-    orb3: "#4338CA",
+    orb1: "rgba(8, 145, 178, 0.48)",
+    orb2: "rgba(67, 56, 202, 0.50)",
+    orb3: "rgba(34, 211, 238, 0.32)",
+    orb4: "rgba(148, 163, 184, 0.24)",
     glassRgb: "226, 232, 240",
     glassAlpha: GLOBAL_THEME_DEFAULTS.glassAlpha,
     blurPx: GLOBAL_THEME_DEFAULTS.blurPx,
@@ -171,6 +176,7 @@ export function applyThemeVariables(themeId: ThemeId) {
   root.style.setProperty("--orb-1", preset.orb1);
   root.style.setProperty("--orb-2", preset.orb2);
   root.style.setProperty("--orb-3", preset.orb3);
+  root.style.setProperty("--orb-4", preset.orb4);
   root.style.setProperty("--glass-bg", `rgba(${preset.glassRgb}, ${preset.glassAlpha})`);
   root.style.setProperty("--glass-bg-strong", `rgba(${preset.glassRgb}, ${Math.min(0.16, preset.glassAlpha + 0.05)})`);
   root.style.setProperty("--glass-blur", `${preset.blurPx}px`);

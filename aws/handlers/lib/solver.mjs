@@ -89,7 +89,12 @@ export function generateConstrainedDraw(participants, exclusions) {
     const cands = adj
       .get(curr)
       .filter((n) => !visited.has(n))
-      .sort(() => Math.random() - 0.5);
+      .sort(() => Math.random() - 0.5)
+      .sort((a, b) => {
+        const remA = adj.get(a).filter((x) => !visited.has(x)).length;
+        const remB = adj.get(b).filter((x) => !visited.has(x)).length;
+        return remA - remB;
+      });
     for (const next of cands) {
       visited.add(next);
       path.push(next);

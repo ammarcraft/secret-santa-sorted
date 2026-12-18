@@ -13,7 +13,6 @@ import {
   UserPlus,
 } from "lucide-react";
 import type { BlindRoomView, BudgetConfig, ExclusionDirection } from "@/lib/types";
-import { PixelSnowCap } from "@/components/PixelSnowCap";
 
 interface Props {
   room: BlindRoomView;
@@ -50,6 +49,8 @@ export function BlindOrganizerPanel({
   onSimulateDropout,
 }: Props) {
   const activeMembers = room.participants.filter((p) => p.status !== "DROPPED");
+  const maxPlayers = room.maxPlayers ?? room.seatCapacity ?? 6;
+  const isRoomFull = activeMembers.length >= maxPlayers;
 
   const [customAmount, setCustomAmount] = useState(String(room.budget.amountInr));
   const [newFriendName, setNewFriendName] = useState("");
@@ -104,15 +105,18 @@ export function BlindOrganizerPanel({
   return (
     <div className="space-y-6">
       {/* Top Status & Action Bar */}
-      <div className="frost-card relative rounded-3xl overflow-visible">
-        <PixelSnowCap />
+      <div
+        data-snow-ledge="true"
+        data-snow-inset="14"
+        className="frost-card relative rounded-3xl overflow-visible"
+      >
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-t-[23px] px-5 py-2.5 text-xs font-bold text-white"
           style={{ backgroundColor: statusColor }}
         >
           <span className="font-mono-code tracking-wider">{statusText}</span>
           <span className="font-mono-code text-[11px] opacity-90">
-            {activeMembers.length} ACTIVE · {room.exclusions.length} RULES
+            {activeMembers.length} / {maxPlayers} SEATS · {room.exclusions.length} RULES
           </span>
         </div>
 
@@ -453,7 +457,7 @@ export function BlindOrganizerPanel({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!newFriendName.trim()) return;
+              if (!newFriendName.trim() || isRoomFull) return;
               await onAddParticipant(newFriendName.trim());
               setNewFriendName("");
             }}
@@ -461,14 +465,19 @@ export function BlindOrganizerPanel({
           >
             <input
               type="text"
-              placeholder="Add participant to room..."
+              disabled={isRoomFull}
+              placeholder={
+                isRoomFull
+                  ? `Room full (${activeMembers.length}/${maxPlayers} seats)`
+                  : "Add participant to room..."
+              }
               value={newFriendName}
               onChange={(e) => setNewFriendName(e.target.value)}
-              className="frost-input flex-1 rounded-xl px-3 py-2 text-xs"
+              className="frost-input flex-1 rounded-xl px-3 py-2 text-xs disabled:opacity-50"
             />
             <button
               type="submit"
-              disabled={busy || !newFriendName.trim()}
+              disabled={busy || isRoomFull || !newFriendName.trim()}
               className="frost-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-40"
             >
               <UserPlus className="h-3.5 w-3.5" />

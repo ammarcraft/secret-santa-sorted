@@ -1,4 +1,5 @@
 import {
+  clampMaxPlayers,
   json,
   parseBody,
   projectBlindRoomView,
@@ -12,6 +13,16 @@ export const handler = withErrorHandling("CreateRoom", async (event) => {
   const code = (body.code || `SANTA-${Math.floor(10 + Math.random() * 89)}`)
     .trim()
     .toUpperCase();
+
+  const rawMax = body.maxPlayers ?? body.seatCapacity;
+  if (rawMax !== undefined) {
+    const n = Number(rawMax);
+    if (!Number.isFinite(n) || n < 3 || n > 24) {
+      return json(400, { error: "maxPlayers must be between 3 and 24." });
+    }
+  }
+  const maxPlayers = clampMaxPlayers(rawMax, 6);
+
   const hostId = uid("p");
   const hostParticipant = {
     id: hostId,
@@ -28,7 +39,8 @@ export const handler = withErrorHandling("CreateRoom", async (event) => {
     code,
     title: (body.title || "Secret Santa Circle").trim(),
     exchangeDate: "DEC 25",
-    seatCapacity: Number(body.seatCapacity) || 6,
+    maxPlayers,
+    seatCapacity: maxPlayers,
     budget: body.budget || {
       preset: "campus",
       amountInr: 500,

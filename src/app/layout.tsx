@@ -44,22 +44,39 @@ export default function RootLayout({
     >
       <body className="min-h-screen antialiased selection:bg-amber-400/30 selection:text-white">
         <ThemeProvider>
-          {/* Ambient Blurred Light Orbs so Frosted Glass Visibly Pops */}
+          {/* Living GPU-Accelerated Radial Aurora Backdrop (independent of Snow toggle) */}
           <div
             aria-hidden="true"
             className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
           >
             <div
-              className="ambient-orb absolute -left-24 -top-20 h-[440px] w-[440px] rounded-full opacity-75 blur-[120px]"
-              style={{ background: "var(--orb-1)" }}
+              className="aurora-orb aurora-orb-a absolute -left-[14%] -top-[18%] h-[680px] w-[680px]"
+              style={{
+                background:
+                  "radial-gradient(circle at center, var(--orb-1) 0%, transparent 68%)",
+              }}
             />
             <div
-              className="ambient-orb absolute right-[-10%] top-[12%] h-[500px] w-[500px] rounded-full opacity-60 blur-[135px]"
-              style={{ background: "var(--orb-2)", animationDelay: "-5s" }}
+              className="aurora-orb aurora-orb-b absolute -right-[14%] top-[4%] h-[740px] w-[740px]"
+              style={{
+                background:
+                  "radial-gradient(circle at center, var(--orb-2) 0%, transparent 68%)",
+              }}
             />
             <div
-              className="ambient-orb absolute bottom-[-14%] left-[28%] h-[460px] w-[460px] rounded-full opacity-50 blur-[140px]"
-              style={{ background: "var(--orb-3)", animationDelay: "-9s" }}
+              className="aurora-orb aurora-orb-c absolute -bottom-[22%] left-[18%] h-[680px] w-[680px]"
+              style={{
+                background:
+                  "radial-gradient(circle at center, var(--orb-3) 0%, transparent 68%)",
+              }}
+            />
+            <div
+              className="aurora-orb aurora-orb-b absolute bottom-[8%] right-[14%] h-[520px] w-[520px]"
+              style={{
+                background:
+                  "radial-gradient(circle at center, var(--orb-4) 0%, transparent 70%)",
+                animationDelay: "-9s",
+              }}
             />
           </div>
 

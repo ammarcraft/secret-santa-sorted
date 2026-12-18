@@ -3,7 +3,6 @@
 import React, { useMemo, useState } from "react";
 import { GitCommitHorizontal, ShieldCheck, Sparkles } from "lucide-react";
 import type { BlindRoomView } from "@/lib/types";
-import { PixelSnowCap } from "@/components/PixelSnowCap";
 
 export function MaskedCycleGraph({ room }: { room: BlindRoomView }) {
   const [selectedMaskedId, setSelectedMaskedId] = useState<string | null>(null);
@@ -72,9 +71,11 @@ export function MaskedCycleGraph({ room }: { room: BlindRoomView }) {
   const repairStats = room.drawMeta.lastRepairStats;
 
   return (
-    <div className="frost-card relative rounded-3xl p-5 sm:p-6">
-      <PixelSnowCap />
-
+    <div
+      data-snow-ledge="true"
+      data-snow-inset="14"
+      className="frost-card relative rounded-3xl p-5 sm:p-6"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
         <div>
           <div className="font-mono-code inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[var(--accent-hex)]">
