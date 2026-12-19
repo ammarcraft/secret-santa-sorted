@@ -1,3 +1,4 @@
+import { getOptionalCognitoUser } from "./auth.mjs";
 import {
   clampMaxPlayers,
   getRoomItem,
@@ -23,6 +24,7 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
   room.participants = room.participants || [];
   room.auditTimeline = room.auditTimeline || [];
 
+  const user = await getOptionalCognitoUser(event).catch(() => null);
   const existing = room.participants.find(
     (p) => p.name.toLowerCase() === name.toLowerCase()
   );
@@ -31,7 +33,10 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
       existing.handle = body.handle.trim();
       await putRoomItem(room);
     }
-    return json(200, { room: projectBlindRoomView(room), participantId: existing.id });
+    return json(200, {
+      room: projectBlindRoomView(room, user?.sub ?? null),
+      participantId: existing.id,
+    });
   }
 
   const activeCount = room.participants.filter((p) => p.status !== "DROPPED").length;
@@ -67,5 +72,8 @@ export const handler = withErrorHandling("JoinRoom", async (event) => {
     message: `${name} joined the circle.`,
   });
   await putRoomItem(room);
-  return json(200, { room: projectBlindRoomView(room), participantId });
+  return json(200, {
+    room: projectBlindRoomView(room, user?.sub ?? null),
+    participantId,
+  });
 });

@@ -18,6 +18,7 @@ import { BlindOrganizerPanel } from "@/components/room/BlindOrganizerPanel";
 import { MaskedCycleGraph } from "@/components/room/MaskedCycleGraph";
 import { ParticipantViewPanel } from "@/components/room/ParticipantViewPanel";
 import { santaApi } from "@/lib/api";
+import { subscribeCognitoAuth } from "@/lib/cognito";
 import type {
   BlindRoomView,
   BudgetConfig,
@@ -83,7 +84,7 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const fetchRoom = async () => {
       try {
         setLoadError(null);
         const data = await santaApi.getBlindRoomView(code);
@@ -96,9 +97,14 @@ function RoomWorkspaceInner({ initialView }: { initialView: string | null }) {
           err instanceof Error ? err.message : "Failed to load room."
         );
       }
-    })();
+    };
+    fetchRoom();
+    const unsubAuth = subscribeCognitoAuth(() => {
+      fetchRoom();
+    });
     return () => {
       cancelled = true;
+      unsubAuth();
     };
   }, [code, loadSelf]);
 

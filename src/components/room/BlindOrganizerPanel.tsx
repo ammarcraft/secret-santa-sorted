@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
+  Lock,
   Play,
   Plus,
   ShieldAlert,
@@ -19,6 +20,8 @@ import {
   isDuplicateExclusionRule,
 } from "@/lib/solver";
 import { SnowLedgeCap } from "@/components/SnowLedgeCap";
+import { openCognitoAuthModal } from "@/components/CognitoAuthModal";
+import { isCognitoConfigured } from "@/lib/cognito";
 
 interface Props {
   room: BlindRoomView;
@@ -92,6 +95,8 @@ export function BlindOrganizerPanel({
   );
 
   const hasConflict = !diagnostics.feasible || room.status === "CONFLICT";
+  const isLockedNonOwner = Boolean(room.organizerProtected && !room.isOwner);
+  const controlsDisabled = busy || isLockedNonOwner;
 
   const statusColor = hasConflict
     ? "var(--status-conflict)"
@@ -169,10 +174,39 @@ export function BlindOrganizerPanel({
           style={{ backgroundColor: statusColor }}
         >
           <span className="font-mono-code tracking-wider">{statusText}</span>
-          <span className="font-mono-code text-[11px] opacity-90">
-            {activeMembers.length} / {maxPlayers} SEATS · {room.exclusions.length} RULES
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {room.organizerProtected && (
+              <span className="font-mono-code inline-flex items-center gap-1 rounded-full bg-black/30 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                <Lock className="h-3 w-3 text-amber-300" />
+                Cognito Protected
+              </span>
+            )}
+            <span className="font-mono-code text-[11px] opacity-90">
+              {activeMembers.length} / {maxPlayers} SEATS · {room.exclusions.length} RULES
+            </span>
+          </div>
         </div>
+
+        {isLockedNonOwner && (
+          <div className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-100">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                Organizer controls locked — sign in with the owner Cognito account to
+                run draw or edit rules.
+              </span>
+            </div>
+            {isCognitoConfigured() && (
+              <button
+                type="button"
+                onClick={() => openCognitoAuthModal()}
+                className="frost-pill rounded-xl px-3 py-1 text-[11px] font-bold text-white hover:bg-white/15"
+              >
+                Organizer Sign-In
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-12">
           {/* Budget Controls */}
@@ -196,7 +230,7 @@ export function BlindOrganizerPanel({
                   <button
                     key={p.id}
                     type="button"
-                    disabled={busy}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       setCustomAmount(String(p.amount));
                       onUpdateBudget({
@@ -222,6 +256,7 @@ export function BlindOrganizerPanel({
                   type="number"
                   min={100}
                   step={50}
+                  disabled={controlsDisabled}
                   value={customAmount}
                   onChange={(e) => setCustomAmount(e.target.value)}
                   onBlur={() => {
@@ -241,6 +276,7 @@ export function BlindOrganizerPanel({
             <label className="inline-flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-[var(--text-secondary)]">
               <input
                 type="checkbox"
+                disabled={controlsDisabled}
                 checked={room.budget.includeShippingBuffer}
                 onChange={(e) =>
                   onUpdateBudget({
@@ -258,7 +294,7 @@ export function BlindOrganizerPanel({
           <div className="flex flex-col justify-between gap-3 border-t border-white/10 pt-4 lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
             <button
               type="button"
-              disabled={busy || activeMembers.length < 3 || !diagnostics.feasible}
+              disabled={controlsDisabled || activeMembers.length < 3 || !diagnostics.feasible}
               onClick={onRunDraw}
               className="cta-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45"
             >
@@ -288,7 +324,7 @@ export function BlindOrganizerPanel({
               <button
                 type="button"
                 disabled={
-                  busy ||
+                  controlsDisabled ||
                   !room.drawMeta.hasDraw ||
                   !effectiveDropId ||
                   activeMembers.length <= 3
@@ -330,7 +366,7 @@ export function BlindOrganizerPanel({
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={controlsDisabled}
                     onClick={() => onRemoveExclusion(diagnostics.suggestedRule!.id)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300/45 bg-rose-500/25 px-3 py-1.5 text-xs font-bold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
                   >
@@ -343,7 +379,7 @@ export function BlindOrganizerPanel({
                   {diagnostics.suggestedRule.canConvertToDirected && (
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={controlsDisabled}
                       onClick={handleSwitchSuggestedToOneWay}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/45 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50"
                     >
@@ -458,7 +494,7 @@ export function BlindOrganizerPanel({
                           <td key={col.id} className="p-1">
                             <button
                               type="button"
-                              disabled={isSelf || busy}
+                              disabled={isSelf || controlsDisabled}
                               onClick={() => handleMatrixCellClick(row.id, col.id)}
                               title={
                                 isSelf
@@ -533,7 +569,7 @@ export function BlindOrganizerPanel({
               <button
                 type="submit"
                 disabled={
-                  busy ||
+                  controlsDisabled ||
                   effectiveFromId === effectiveToId ||
                   duplicateRuleActive
                 }
@@ -574,8 +610,9 @@ export function BlindOrganizerPanel({
                     )}
                     <button
                       type="button"
+                      disabled={controlsDisabled}
                       onClick={() => onRemoveExclusion(r.id)}
-                      className="text-white/50 hover:text-rose-300"
+                      className="text-white/50 hover:text-rose-300 disabled:opacity-35"
                       aria-label="Remove exclusion"
                     >
                       <Trash2 className="h-3 w-3" />

@@ -1,3 +1,4 @@
+import { assertOrganizerAuthorized } from "./auth.mjs";
 import {
   getRoomItem,
   json,
@@ -14,6 +15,9 @@ export const handler = withErrorHandling("RunDraw", async (event) => {
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
 
+  const user = await assertOrganizerAuthorized(event, room);
+  const viewerSub = user?.sub ?? null;
+
   room.participants = room.participants || [];
   room.exclusions = room.exclusions || [];
   room.auditTimeline = room.auditTimeline || [];
@@ -29,7 +33,7 @@ export const handler = withErrorHandling("RunDraw", async (event) => {
     });
     await putRoomItem(room);
     return json(200, {
-      room: projectBlindRoomView(room),
+      room: projectBlindRoomView(room, viewerSub),
       ok: false,
       conflict: res.conflict,
     });
@@ -91,5 +95,5 @@ export const handler = withErrorHandling("RunDraw", async (event) => {
     message: `Blind draw locked for ${active.length} participants.`,
   });
   await putRoomItem(room);
-  return json(200, { room: projectBlindRoomView(room), ok: true });
+  return json(200, { room: projectBlindRoomView(room, viewerSub), ok: true });
 });

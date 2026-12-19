@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Edit3,
+  Lock,
   MessageSquareShare,
   Minus,
   Plus,
@@ -17,6 +18,8 @@ import {
 } from "lucide-react";
 import { TopNav } from "@/components/TopNav";
 import { SnowLedgeCap } from "@/components/SnowLedgeCap";
+import { openCognitoAuthModal, useCognitoSession } from "@/components/CognitoAuthModal";
+import { isCognitoConfigured } from "@/lib/cognito";
 import { clampMaxPlayers, MAX_PLAYERS, MIN_PLAYERS, santaApi } from "@/lib/api";
 import { useThemeSettings } from "@/components/ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
@@ -61,7 +64,10 @@ export default function LandingPage() {
   const [formRoomCode, setFormRoomCode] = useState("SANTA-26");
   const [formMaxPlayers, setFormMaxPlayers] = useState(6);
   const [formBudget, setFormBudget] = useState(500);
+  const [formOrganizerProtected, setFormOrganizerProtected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const cognitoConfigured = isCognitoConfigured();
+  const cognitoSession = useCognitoSession();
 
   const handleCopyCode = async () => {
     try {
@@ -156,6 +162,7 @@ export default function LandingPage() {
           hostName: formHostName,
           maxPlayers: validatedMax,
           seatCapacity: validatedMax,
+          organizerProtected: Boolean(cognitoSession && formOrganizerProtected),
           budget: {
             preset: formBudget === 300 ? "hostel" : formBudget === 500 ? "campus" : formBudget === 1000 ? "remote" : "custom",
             amountInr: formBudget,
@@ -608,6 +615,41 @@ export default function LandingPage() {
                       ))}
                     </div>
                   </div>
+
+                  {cognitoConfigured && (
+                    <div className="rounded-2xl border border-white/15 bg-black/25 px-3.5 py-2.5 text-xs">
+                      {cognitoSession ? (
+                        <label className="flex cursor-pointer items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={formOrganizerProtected}
+                            onChange={(e) =>
+                              setFormOrganizerProtected(e.target.checked)
+                            }
+                            className="mt-0.5 h-4 w-4 rounded border-white/30 bg-black/30 accent-amber-500"
+                          />
+                          <span className="space-y-0.5">
+                            <span className="flex items-center gap-1.5 font-semibold text-white">
+                              <Lock className="h-3.5 w-3.5 text-amber-300" />
+                              Lock organizer controls with Cognito
+                            </span>
+                            <span className="block text-[11px] text-[var(--text-secondary)] opacity-80">
+                              Friends still join with just the room code — only your
+                              account can run the draw or change rules.
+                            </span>
+                          </span>
+                        </label>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openCognitoAuthModal()}
+                          className="text-left text-[11px] text-amber-200 hover:text-amber-100 underline"
+                        >
+                          Optional: Sign in with Cognito to lock organizer controls &amp; save rooms.
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
 

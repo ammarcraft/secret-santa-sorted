@@ -1,4 +1,5 @@
 import { generateConstrainedDraw, isSingleHamiltonianCycle, repairDropout } from "./solver";
+import { getAuthHeader, getStoredSession } from "./cognito";
 import {
   buildSupportCircle,
   grantOneTimeReward,
@@ -21,6 +22,7 @@ import type {
   MaskedEdge,
   Participant,
   ParticipantSelfView,
+  ProtectedRoomSummary,
   SecretRoomRecord,
   VibeTags,
   WhisperMessage,
@@ -195,6 +197,12 @@ export function projectBlindRoomView(room: SecretRoomRecord): BlindRoomView {
     exchangeDate: room.exchangeDate,
     maxPlayers,
     seatCapacity: maxPlayers,
+    organizerProtected: Boolean(room.organizerProtected),
+    isOwner: Boolean(
+      room.organizerProtected &&
+        room.ownerSub &&
+        getStoredSession()?.sub === room.ownerSub
+    ),
     budget: room.budget,
     status,
     participants: room.participants.map(sanitizePublicParticipant),
@@ -554,10 +562,12 @@ export function createDemoRoomRecord(code = "DEMO-26"): SecretRoomRecord {
 }
 
 async function remoteFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const authHeaders = await getAuthHeader();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders,
       ...(init?.headers ?? {}),
     },
   });
@@ -678,6 +688,20 @@ function appendAudit(
   ].slice(0, 25);
 }
 
+function assertLocalOrganizer(room: SecretRoomRecord): void {
+  if (!room.organizerProtected) return;
+  const session = getStoredSession();
+  if (!session?.sub) {
+    throw new ApiError(401, "Sign in with Cognito to perform this action.");
+  }
+  if (session.sub !== room.ownerSub) {
+    throw new ApiError(
+      403,
+      "Only the room organizer (Cognito owner) can perform this action."
+    );
+  }
+}
+
 function getOrSeedRoom(code: string): SecretRoomRecord {
   const normalized = code.trim().toUpperCase();
   const existing = readLocalRoom(normalized);
@@ -719,6 +743,7 @@ export const santaApi = {
     hostHandle?: string;
     maxPlayers?: number;
     seatCapacity?: number;
+    organizerProtected?: boolean;
     budget?: BudgetConfig;
   }): Promise<{ room: BlindRoomView; hostId: string }> {
     const code = (
@@ -739,6 +764,7 @@ export const santaApi = {
       );
     }
     const maxPlayers = clampMaxPlayers(requestedMax, 6);
+    const organizerProtected = Boolean(input.organizerProtected);
 
     if (API_BASE) {
       return remoteFetch<{ room: BlindRoomView; hostId: string }>("/rooms", {
@@ -748,8 +774,14 @@ export const santaApi = {
           code,
           maxPlayers,
           seatCapacity: maxPlayers,
+          organizerProtected,
         }),
       });
+    }
+
+    const session = getStoredSession();
+    if (organizerProtected && !session?.sub) {
+      throw new ApiError(401, "Sign in with Cognito to lock organizer controls.");
     }
 
     const hostId = uid("p");
@@ -759,6 +791,8 @@ export const santaApi = {
       exchangeDate: "DEC 25",
       maxPlayers,
       seatCapacity: maxPlayers,
+      organizerProtected,
+      ownerSub: organizerProtected ? session?.sub : undefined,
       version: 0,
       budget: input.budget ?? {
         preset: "campus",
@@ -796,6 +830,27 @@ export const santaApi = {
     };
     writeLocalRoom(room);
     return { room: projectBlindRoomView(room), hostId };
+  },
+
+  async getMyRooms(): Promise<ProtectedRoomSummary[]> {
+    if (API_BASE) {
+      const res = await remoteFetch<{ rooms: ProtectedRoomSummary[] }>("/my-rooms");
+      return res.rooms ?? [];
+    }
+    const session = getStoredSession();
+    if (!session?.sub) return [];
+    const results: ProtectedRoomSummary[] = [];
+    for (const room of memoryStore.values()) {
+      if (room.organizerProtected && room.ownerSub === session.sub) {
+        results.push({
+          code: room.code,
+          title: room.title,
+          maxPlayers: room.maxPlayers ?? room.seatCapacity ?? 6,
+          createdAt: room.auditTimeline?.[0]?.timestamp ?? nowIso(),
+        });
+      }
+    }
+    return results;
   },
 
   async joinRoom(
@@ -903,6 +958,7 @@ export const santaApi = {
       });
     }
     const room = getOrSeedRoom(normalized);
+    assertLocalOrganizer(room);
     room.budget = budget;
     if (title !== undefined && title.trim()) {
       room.title = title.trim();
@@ -923,6 +979,7 @@ export const santaApi = {
       });
     }
     const room = getOrSeedRoom(normalized);
+    assertLocalOrganizer(room);
     const exists = room.exclusions.some(
       (e) =>
         (e.fromId === rule.fromId && e.toId === rule.toId) ||
@@ -952,6 +1009,7 @@ export const santaApi = {
       );
     }
     const room = getOrSeedRoom(normalized);
+    assertLocalOrganizer(room);
     room.exclusions = room.exclusions.filter((e) => e.id !== ruleId);
     room.lastConflict = undefined;
     appendAudit(room, "EXCLUSION_UPDATED", "Exclusion rule removed.");
@@ -967,6 +1025,7 @@ export const santaApi = {
       return remoteFetch(`/rooms/${normalized}/draw`, { method: "POST" });
     }
     const room = getOrSeedRoom(normalized);
+    assertLocalOrganizer(room);
     const res = generateConstrainedDraw(room.participants, room.exclusions);
     if (!res.ok || !res.assignments) {
       room.lastConflict = res.conflict;
@@ -1016,6 +1075,7 @@ export const santaApi = {
       });
     }
     const room = getOrSeedRoom(normalized);
+    assertLocalOrganizer(room);
     const dropped = room.participants.find((p) => p.id === droppedId);
     if (!dropped) {
       return {

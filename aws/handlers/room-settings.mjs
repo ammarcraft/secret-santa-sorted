@@ -1,3 +1,4 @@
+import { assertOrganizerAuthorized } from "./auth.mjs";
 import {
   getRoomItem,
   json,
@@ -16,6 +17,9 @@ export const handler = withErrorHandling("RoomSettings", async (event) => {
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
 
+  const user = await assertOrganizerAuthorized(event, room);
+  const viewerSub = user?.sub ?? null;
+
   room.exclusions = room.exclusions || [];
   room.auditTimeline = room.auditTimeline || [];
 
@@ -32,7 +36,7 @@ export const handler = withErrorHandling("RoomSettings", async (event) => {
       room.title = body.title.trim();
     }
     await putRoomItem(room);
-    return json(200, projectBlindRoomView(room));
+    return json(200, projectBlindRoomView(room, viewerSub));
   }
 
   if (method === "POST" && routeKey.includes("/exclusions")) {
@@ -81,7 +85,7 @@ export const handler = withErrorHandling("RoomSettings", async (event) => {
       message: "Exclusion rule removed.",
     });
     await putRoomItem(room);
-    return json(200, projectBlindRoomView(room));
+    return json(200, projectBlindRoomView(room, viewerSub));
   }
 
   return json(404, { error: "Route not supported" });

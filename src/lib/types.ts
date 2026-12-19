@@ -195,12 +195,21 @@ export interface LeaderboardEntry {
   score: number;
 }
 
+export interface ProtectedRoomSummary {
+  code: string;
+  title: string;
+  maxPlayers: number;
+  createdAt: string;
+}
+
 export interface BlindRoomView {
   code: string;
   title: string;
   exchangeDate: string;
   maxPlayers: number;
   seatCapacity: number;
+  organizerProtected?: boolean;
+  isOwner?: boolean;
   budget: BudgetConfig;
   status: "WAITING" | "DRAW_ACTIVE" | "CONFLICT";
   participants: Participant[];
@@ -258,6 +267,8 @@ export interface SecretRoomRecord {
   exchangeDate: string;
   maxPlayers: number;
   seatCapacity: number;
+  organizerProtected?: boolean;
+  ownerSub?: string;
   version?: number;
   budget: BudgetConfig;
   participants: Participant[];

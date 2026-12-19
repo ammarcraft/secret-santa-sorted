@@ -3,6 +3,7 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
+  QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
   buildSupportCircle,
@@ -193,6 +194,46 @@ export async function putRoomItemWithVersion(room, expectedVersion) {
   );
 }
 
+export async function putUserRoomIndex(userSub, entry) {
+  const code = String(entry.code || "").trim().toUpperCase();
+  const ttl = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 60;
+  await ddb.send(
+    new PutCommand({
+      TableName: TABLE_NAME,
+      Item: sanitizeForDynamo({
+        PK: `USER#${userSub}`,
+        SK: `ROOM#${code}`,
+        code,
+        title: entry.title,
+        maxPlayers: entry.maxPlayers,
+        createdAt: entry.createdAt || new Date().toISOString(),
+        ttl,
+      }),
+    })
+  );
+}
+
+export async function queryUserRooms(userSub) {
+  const res = await ddb.send(
+    new QueryCommand({
+      TableName: TABLE_NAME,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: {
+        ":pk": `USER#${userSub}`,
+        ":prefix": "ROOM#",
+      },
+    })
+  );
+  return (res.Items || [])
+    .map((item) => ({
+      code: item.code,
+      title: item.title,
+      maxPlayers: item.maxPlayers,
+      createdAt: item.createdAt,
+    }))
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
 function sanitizePublicParticipant(p) {
   const out = {
     id: p.id,
@@ -208,9 +249,11 @@ function sanitizePublicParticipant(p) {
 
 /**
  * Strict Blind Organizer projection: never returns raw giver->receiver assignments,
- * never returns other participants' candyCoins, rewardFlags, or giftedToIds.
+ * never returns ownerSub/ownerEmail or other participants' candyCoins, rewardFlags, or giftedToIds.
+ * @param {any} room
+ * @param {string | null} [viewerSub]
  */
-export function projectBlindRoomView(room) {
+export function projectBlindRoomView(room, viewerSub = null) {
   hydrateRoomEconomy(room);
   const hasDraw = Object.keys(room.assignments || {}).length > 0;
   const maskedNodes = (room.participants || [])
@@ -255,6 +298,10 @@ export function projectBlindRoomView(room) {
     exchangeDate: room.exchangeDate,
     maxPlayers,
     seatCapacity: maxPlayers,
+    organizerProtected: Boolean(room.organizerProtected),
+    isOwner: Boolean(
+      room.organizerProtected && viewerSub && room.ownerSub === viewerSub
+    ),
     budget: room.budget,
     status,
     participants: (room.participants || []).map(sanitizePublicParticipant),

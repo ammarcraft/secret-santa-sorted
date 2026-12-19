@@ -23,8 +23,43 @@ Globals:
       Variables:
         TABLE_NAME: !Ref SecretSantaTable
         ALLOWED_ORIGIN: !Ref AllowedOrigin
+        COGNITO_USER_POOL_ID: !Ref SecretSantaUserPool
+        COGNITO_CLIENT_ID: !Ref SecretSantaUserPoolClient
 
 Resources:
+  SecretSantaUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-users"
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  SecretSantaUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${AWS::StackName}-web-client"
+      UserPoolId: !Ref SecretSantaUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
   SecretSantaHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -302,6 +337,22 @@ Resources:
             Path: /rooms/{code}/exclusions/{ruleId}
             Method: DELETE
 
+  MyRoomsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: handlers/
+      Handler: my-rooms.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref SecretSantaTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SecretSantaHttpApi
+            Path: /my-rooms
+            Method: GET
+
 Outputs:
   ApiUrl:
     Description: HTTP API endpoint URL (set as NEXT_PUBLIC_API_URL in Next.js)
@@ -309,3 +360,9 @@ Outputs:
   TableName:
     Description: DynamoDB single-table name
     Value: !Ref SecretSantaTable
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID (set as NEXT_PUBLIC_COGNITO_USER_POOL_ID)
+    Value: !Ref SecretSantaUserPool
+  CognitoUserPoolClientId:
+    Description: Cognito App Client ID (set as NEXT_PUBLIC_COGNITO_CLIENT_ID)
+    Value: !Ref SecretSantaUserPoolClient

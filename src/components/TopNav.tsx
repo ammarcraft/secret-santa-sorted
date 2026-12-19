@@ -2,10 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Palette, Snowflake, Volume2, VolumeX, ShieldCheck, Clock } from "lucide-react";
+import { Palette, Snowflake, Volume2, VolumeX, ShieldCheck, Clock, UserLock } from "lucide-react";
 import { useThemeSettings } from "./ThemeProvider";
 import { THEME_ORDER, THEME_PRESETS } from "@/lib/themes";
 import { playFrostChime } from "@/lib/sound";
+import { isCognitoConfigured } from "@/lib/cognito";
+import { CognitoAuthModal, useCognitoSession } from "./CognitoAuthModal";
 
 function getNextDec25Countdown(): string {
   const now = new Date();
@@ -31,12 +33,21 @@ export function TopNav({ roomCode = "SANTA-26" }: { roomCode?: string }) {
   } = useThemeSettings();
   const [countdown, setCountdown] = useState(() => getNextDec25Countdown());
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const cognitoConfigured = isCognitoConfigured();
+  const cognitoSession = useCognitoSession();
 
   useEffect(() => {
     const id = setInterval(() => {
       setCountdown(getNextDec25Countdown());
     }, 30000);
     return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onOpenAuth = () => setAuthModalOpen(true);
+    window.addEventListener("sss:open-auth", onOpenAuth);
+    return () => window.removeEventListener("sss:open-auth", onOpenAuth);
   }, []);
 
   const currentTheme = THEME_PRESETS[themeId];
@@ -163,7 +174,36 @@ export function TopNav({ roomCode = "SANTA-26" }: { roomCode?: string }) {
           )}
           <span>Sound: {soundEnabled ? "ON" : "OFF"}</span>
         </button>
+
+        {cognitoConfigured && (
+          <button
+            type="button"
+            onClick={() => {
+              playFrostChime("click", soundEnabled);
+              setAuthModalOpen(true);
+            }}
+            className={`frost-pill font-mono-code inline-flex max-w-[190px] items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition hover:brightness-110 ${
+              cognitoSession
+                ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-100"
+                : "text-white"
+            }`}
+          >
+            <UserLock
+              className={`h-3.5 w-3.5 shrink-0 ${
+                cognitoSession ? "text-emerald-300" : "text-[var(--accent-hex)]"
+              }`}
+            />
+            <span className="truncate">
+              {cognitoSession ? cognitoSession.email : "Organizer Sign-In"}
+            </span>
+          </button>
+        )}
       </div>
+
+      <CognitoAuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+      />
     </header>
   );
 }

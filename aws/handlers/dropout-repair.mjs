@@ -1,3 +1,4 @@
+import { assertOrganizerAuthorized } from "./auth.mjs";
 import {
   getRoomItem,
   json,
@@ -15,6 +16,9 @@ export const handler = withErrorHandling("DropoutRepair", async (event) => {
   const body = parseBody(event);
   const room = await getRoomItem(code);
   if (!room) return json(404, { error: "Room not found" });
+
+  const user = await assertOrganizerAuthorized(event, room);
+  const viewerSub = user?.sub ?? null;
 
   room.participants = room.participants || [];
   room.exclusions = room.exclusions || [];
@@ -35,7 +39,7 @@ export const handler = withErrorHandling("DropoutRepair", async (event) => {
     }
     await putRoomItem(room);
     return json(200, {
-      room: projectBlindRoomView(room),
+      room: projectBlindRoomView(room, viewerSub),
       ok: false,
       summary: repair.auditSummary,
     });
@@ -66,7 +70,7 @@ export const handler = withErrorHandling("DropoutRepair", async (event) => {
   });
   await putRoomItem(room);
   return json(200, {
-    room: projectBlindRoomView(room),
+    room: projectBlindRoomView(room, viewerSub),
     ok: true,
     summary: repair.auditSummary,
   });
