@@ -19,7 +19,10 @@ import {
 import { TopNav } from "@/components/TopNav";
 import { SnowLedgeCap } from "@/components/SnowLedgeCap";
 import { openCognitoAuthModal, useCognitoSession } from "@/components/CognitoAuthModal";
-import { isCognitoConfigured } from "@/lib/cognito";
+import {
+  getInitialCreateRoomName,
+  isCognitoConfigured,
+} from "@/lib/cognito";
 import { clampMaxPlayers, MAX_PLAYERS, MIN_PLAYERS, santaApi } from "@/lib/api";
 import { useThemeSettings } from "@/components/ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
@@ -59,7 +62,8 @@ export default function LandingPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "join">("create");
-  const [formHostName, setFormHostName] = useState("Aarav");
+  const [formHostName, setFormHostName] = useState("");
+  const [hostNameTouched, setHostNameTouched] = useState(false);
   const [formRoomTitle, setFormRoomTitle] = useState("Hostel Secret Santa");
   const [formRoomCode, setFormRoomCode] = useState("SANTA-26");
   const [formMaxPlayers, setFormMaxPlayers] = useState(6);
@@ -153,13 +157,17 @@ export default function LandingPage() {
     setSubmitting(true);
     setModalError(null);
     playFrostChime("click", soundEnabled);
+    const effectiveHostName = hostNameTouched
+      ? formHostName
+      : formHostName || getInitialCreateRoomName(cognitoSession);
+
     try {
       if (modalMode === "create") {
         const validatedMax = clampMaxPlayers(formMaxPlayers, 6);
         const { room, hostId } = await santaApi.createRoom({
           code: formRoomCode,
           title: formRoomTitle,
-          hostName: formHostName,
+          hostName: effectiveHostName,
           maxPlayers: validatedMax,
           seatCapacity: validatedMax,
           organizerProtected: Boolean(cognitoSession && formOrganizerProtected),
@@ -176,7 +184,7 @@ export default function LandingPage() {
       } else {
         const code = formRoomCode.trim().toUpperCase() || "DEMO-26";
         const { room, participantId } = await santaApi.joinRoom(code, {
-          name: formHostName.trim() || "Guest",
+          name: effectiveHostName.trim() || "Guest",
         });
         if (typeof window !== "undefined") {
           window.localStorage.setItem(`sss_active_user_${room.code}`, participantId);
@@ -415,6 +423,8 @@ export default function LandingPage() {
                       onClick={() => {
                         playFrostChime("click", soundEnabled);
                         setModalError(null);
+                        setHostNameTouched(false);
+                        setFormHostName("");
                         setModalOpen(true);
                       }}
                       className="frost-pill flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold text-white transition hover:bg-white/15"
@@ -489,8 +499,16 @@ export default function LandingPage() {
                 <input
                   type="text"
                   required
-                  value={formHostName}
-                  onChange={(e) => setFormHostName(e.target.value)}
+                  placeholder="Enter your name"
+                  value={
+                    hostNameTouched
+                      ? formHostName
+                      : formHostName || getInitialCreateRoomName(cognitoSession)
+                  }
+                  onChange={(e) => {
+                    setHostNameTouched(true);
+                    setFormHostName(e.target.value);
+                  }}
                   className="frost-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>

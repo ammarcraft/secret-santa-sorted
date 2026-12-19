@@ -5,15 +5,23 @@ import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Edit3,
+  Loader2,
   Lock,
   LogOut,
   Mail,
+  RefreshCw,
   ShieldCheck,
+  User,
   X,
 } from "lucide-react";
 import {
   confirmSignUp,
+  DISPLAY_NAME_MAX,
+  DISPLAY_NAME_MIN,
+  getDisplayName,
   getStoredSession,
   isCognitoConfigured,
   resendConfirmationCode,
@@ -21,31 +29,21 @@ import {
   signOut,
   signUp,
   subscribeCognitoAuth,
+  updateDisplayName,
   type CognitoSession,
 } from "@/lib/cognito";
-import { santaApi } from "@/lib/api";
+import { ApiError, santaApi } from "@/lib/api";
 import type { ProtectedRoomSummary } from "@/lib/types";
 import { useThemeSettings } from "./ThemeProvider";
 import { playFrostChime } from "@/lib/sound";
 import { useRouter } from "next/navigation";
 
-const emptySubscribe = () => () => {};
-
 export function useCognitoSession(): CognitoSession | null {
-  const isClient = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
+  return useSyncExternalStore(
+    subscribeCognitoAuth,
+    getStoredSession,
+    () => null
   );
-  const [, setTick] = useState(0);
-
-  useEffect(() => {
-    if (!isClient) return;
-    return subscribeCognitoAuth(() => setTick((t) => t + 1));
-  }, [isClient]);
-
-  if (!isClient) return null;
-  return getStoredSession();
 }
 
 export function openCognitoAuthModal() {
@@ -65,16 +63,28 @@ export function CognitoAuthModal({
   const { soundEnabled } = useThemeSettings();
   const session = useCognitoSession();
   const configured = isCognitoConfigured();
+  const sessionSub = session?.sub ?? null;
 
   const [mode, setMode] = useState<"signin" | "signup" | "verify">("signin");
+  const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const [editingName, setEditingName] = useState(false);
+  const [editNameValue, setEditNameValue] = useState("");
+  const [savingName, setSavingName] = useState(false);
+
   const [myRooms, setMyRooms] = useState<ProtectedRoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
+  const [roomsError, setRoomsError] = useState<{
+    message: string;
+    status?: number;
+  } | null>(null);
+  const [roomsRefreshTick, setRoomsRefreshTick] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -86,23 +96,54 @@ export function CognitoAuthModal({
   }, [open, onClose]);
 
   useEffect(() => {
-    if (!open || !session) return;
-    let cancelled = false;
+    if (!open || !sessionSub) return;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+    let active = true;
+
     (async () => {
       setLoadingRooms(true);
+      setRoomsError(null);
       try {
-        const list = await santaApi.getMyRooms();
-        if (!cancelled) setMyRooms(list);
-      } catch {
-        if (!cancelled) setMyRooms([]);
+        const list = await santaApi.getMyRooms({ signal: controller.signal });
+        if (active) {
+          setMyRooms(list);
+        }
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setRoomsError({
+            message: "Request timed out after 10s. Check your connection and retry.",
+          });
+        } else if (err instanceof ApiError) {
+          setRoomsError({
+            status: err.status,
+            message:
+              err.status === 401
+                ? "Session expired — please sign out and sign in again."
+                : `${err.message} (HTTP ${err.status})`,
+          });
+        } else {
+          setRoomsError({
+            message:
+              err instanceof Error
+                ? err.message
+                : "Network or CORS error loading protected rooms.",
+          });
+        }
       } finally {
-        if (!cancelled) setLoadingRooms(false);
+        window.clearTimeout(timeoutId);
+        if (active) setLoadingRooms(false);
       }
     })();
+
     return () => {
-      cancelled = true;
+      active = false;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
-  }, [open, session]);
+  }, [open, sessionSub, roomsRefreshTick]);
 
   if (!open || !configured || typeof document === "undefined") return null;
 
@@ -129,7 +170,7 @@ export function CognitoAuthModal({
     setError(null);
     setNotice(null);
     try {
-      const res = await signUp(email, password);
+      const res = await signUp(email, password, displayName);
       playFrostChime("click", soundEnabled);
       if (res.userConfirmed) {
         await signIn(email, password);
@@ -170,11 +211,31 @@ export function CognitoAuthModal({
     }
   };
 
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingName(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateDisplayName(editNameValue);
+      setEditingName(false);
+      setNotice("Display name updated.");
+      playFrostChime("click", soundEnabled);
+    } catch (err) {
+      playFrostChime("error", soundEnabled);
+      setError(err instanceof Error ? err.message : "Failed to update display name.");
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const handleSignOut = async () => {
     setBusy(true);
     try {
       await signOut();
       setMyRooms([]);
+      setRoomsError(null);
+      setEditingName(false);
       playFrostChime("click", soundEnabled);
     } finally {
       setBusy(false);
@@ -219,31 +280,139 @@ export function CognitoAuthModal({
           </button>
         </div>
 
+        {notice && (
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-100">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-400/45 bg-rose-950/60 px-3 py-2 text-xs text-rose-100">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+            <span>{error}</span>
+          </div>
+        )}
+
         {session ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <Mail className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span className="truncate font-semibold text-white">
-                  {session.email}
-                </span>
+            {/* Profile Card: Display Name + Email + Inline Edit Name */}
+            <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-3 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-hex)]" />
+                  <span className="truncate text-sm font-bold text-white">
+                    {session.name ? session.name : getDisplayName(session)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!editingName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setNotice(null);
+                        setEditNameValue(session.name || "");
+                        setEditingName(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/25 px-2 py-1 text-[10px] font-semibold text-white/85 hover:bg-white/10"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      Edit Name
+                    </button>
+                  )}
+                  <span className="font-mono-code text-[10px] font-bold text-emerald-300">
+                    VERIFIED
+                  </span>
+                </div>
               </div>
-              <span className="font-mono-code shrink-0 text-[10px] font-bold text-emerald-300">
-                VERIFIED
-              </span>
+
+              <div className="flex items-center gap-1.5 text-[11px] text-white/75">
+                <Mail className="h-3 w-3 shrink-0 text-emerald-300/80" />
+                <span className="truncate">{session.email}</span>
+              </div>
+
+              {editingName && (
+                <form onSubmit={handleSaveName} className="space-y-2 pt-1">
+                  {!session.accessToken ? (
+                    <p className="text-[11px] text-amber-200">
+                      This older session lacks an access token. Please sign out and sign in once to edit your name.
+                    </p>
+                  ) : (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        required
+                        minLength={DISPLAY_NAME_MIN}
+                        maxLength={DISPLAY_NAME_MAX}
+                        placeholder="Enter display name (2–40 chars)"
+                        value={editNameValue}
+                        onChange={(e) => setEditNameValue(e.target.value)}
+                        className="frost-input flex-1 rounded-xl px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingName}
+                        className="cta-primary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {savingName ? "Saving..." : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingName}
+                        onClick={() => setEditingName(false)}
+                        className="frost-pill rounded-xl px-2.5 py-1.5 text-xs text-white/75 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </form>
+              )}
             </div>
 
+            {/* Protected Rooms List */}
             <div className="space-y-2">
-              <div className="font-mono-code text-[10px] font-bold tracking-wider text-[var(--accent-hex)]">
-                MY PROTECTED ROOMS
+              <div className="flex items-center justify-between">
+                <span className="font-mono-code text-[10px] font-bold tracking-wider text-[var(--accent-hex)]">
+                  MY PROTECTED ROOMS
+                </span>
+                <button
+                  type="button"
+                  disabled={loadingRooms}
+                  onClick={() => setRoomsRefreshTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1 text-[10px] text-white/60 hover:text-white disabled:opacity-40"
+                  title="Refresh protected rooms"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingRooms ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
               </div>
+
               {loadingRooms ? (
-                <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-white/60">
-                  Loading protected rooms...
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-white/70">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-hex)]" />
+                  <span>Loading protected rooms...</span>
+                </div>
+              ) : roomsError ? (
+                <div className="space-y-2 rounded-xl border border-rose-400/40 bg-rose-950/45 p-3 text-xs text-rose-100">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                    <span>{roomsError.message}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRoomsRefreshTick((t) => t + 1)}
+                    className="frost-pill inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </button>
                 </div>
               ) : myRooms.length === 0 ? (
                 <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-white/65">
-                  No Cognito-locked rooms yet. Enable &ldquo;Lock organizer controls&rdquo; when creating a room.
+                  No protected rooms yet. Toggle Cognito Lock when creating a room.
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
@@ -320,20 +489,6 @@ export function CognitoAuthModal({
               </div>
             )}
 
-            {notice && (
-              <div className="flex items-start gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-100">
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span>{notice}</span>
-              </div>
-            )}
-
-            {error && (
-              <div className="flex items-start gap-2 rounded-xl border border-rose-400/45 bg-rose-950/60 px-3 py-2 text-xs text-rose-100">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
-                <span>{error}</span>
-              </div>
-            )}
-
             {mode === "verify" ? (
               <form onSubmit={handleVerify} className="space-y-3">
                 <div>
@@ -389,6 +544,25 @@ export function CognitoAuthModal({
                 onSubmit={mode === "signin" ? handleSignIn : handleSignUp}
                 className="space-y-3"
               >
+                {mode === "signup" && (
+                  <div>
+                    <label className="font-mono-code mb-1 block text-[11px] text-[var(--text-secondary)]">
+                      YOUR NAME (DISPLAY NAME)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={DISPLAY_NAME_MIN}
+                      maxLength={DISPLAY_NAME_MAX}
+                      autoComplete="name"
+                      placeholder="e.g. Maya Sharma"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="frost-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="font-mono-code mb-1 block text-[11px] text-[var(--text-secondary)]">
                     EMAIL

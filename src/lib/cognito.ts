@@ -5,6 +5,7 @@ import {
   InitiateAuthCommand,
   ResendConfirmationCodeCommand,
   SignUpCommand,
+  UpdateUserAttributesCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 
 const USER_POOL_ID = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID?.trim() || "";
@@ -13,8 +14,12 @@ const REGION = process.env.NEXT_PUBLIC_AWS_REGION?.trim() || "ap-south-1";
 
 const SESSION_STORAGE_KEY = "sss_cognito_session_v1";
 
+export const DISPLAY_NAME_MIN = 2;
+export const DISPLAY_NAME_MAX = 40;
+
 export interface CognitoSession {
   email: string;
+  name?: string;
   sub: string;
   idToken: string;
   accessToken: string;
@@ -59,9 +64,10 @@ export function subscribeCognitoAuth(cb: () => void): () => void {
   };
 }
 
-function decodeJwtPayload(token: string): {
+export function decodeJwtPayload(token: string): {
   sub?: string;
   email?: string;
+  name?: string;
   exp?: number;
 } {
   try {
@@ -73,21 +79,73 @@ function decodeJwtPayload(token: string): {
       typeof atob === "function"
         ? atob(padded)
         : Buffer.from(padded, "base64").toString("utf8");
-    return JSON.parse(jsonStr) as { sub?: string; email?: string; exp?: number };
+    return JSON.parse(jsonStr) as {
+      sub?: string;
+      email?: string;
+      name?: string;
+      exp?: number;
+    };
   } catch {
     return {};
   }
 }
 
+export function validateDisplayName(raw: string): string {
+  const trimmed = String(raw || "").trim();
+  if (trimmed.length < DISPLAY_NAME_MIN || trimmed.length > DISPLAY_NAME_MAX) {
+    throw new Error(
+      `Display name must be between ${DISPLAY_NAME_MIN} and ${DISPLAY_NAME_MAX} characters.`
+    );
+  }
+  return trimmed;
+}
+
+export function getDisplayName(session: CognitoSession | null): string {
+  if (!session) return "";
+  const explicit = session.name?.trim();
+  if (explicit) return explicit;
+  const email = session.email?.trim() || "";
+  const prefix = email.split("@")[0];
+  return prefix || email;
+}
+
+export function getInitialCreateRoomName(session: CognitoSession | null): string {
+  return session?.name?.trim() || "";
+}
+
+// Memoized snapshot so useSyncExternalStore gets referentially stable values
+let lastRawSession: string | null = null;
+let lastParsedSession: CognitoSession | null = null;
+
 export function getStoredSession(): CognitoSession | null {
   if (typeof window === "undefined" || !isCognitoConfigured()) return null;
   try {
     const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      lastRawSession = null;
+      lastParsedSession = null;
+      return null;
+    }
+    if (raw === lastRawSession) {
+      return lastParsedSession;
+    }
     const parsed = JSON.parse(raw) as CognitoSession;
-    if (!parsed?.idToken || !parsed?.sub) return null;
-    return parsed;
+    if (!parsed?.idToken || !parsed?.sub) {
+      lastRawSession = null;
+      lastParsedSession = null;
+      return null;
+    }
+    const payload = decodeJwtPayload(parsed.idToken);
+    const normalized: CognitoSession = {
+      ...parsed,
+      name: parsed.name?.trim() || payload.name?.trim() || undefined,
+    };
+    lastRawSession = raw;
+    lastParsedSession = normalized;
+    return normalized;
   } catch {
+    lastRawSession = null;
+    lastParsedSession = null;
     return null;
   }
 }
@@ -96,9 +154,14 @@ function saveSession(session: CognitoSession | null): void {
   if (typeof window === "undefined") return;
   try {
     if (session) {
-      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      const serialized = JSON.stringify(session);
+      window.localStorage.setItem(SESSION_STORAGE_KEY, serialized);
+      lastRawSession = serialized;
+      lastParsedSession = session;
     } else {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      lastRawSession = null;
+      lastParsedSession = null;
     }
   } catch {
     // ignore storage errors
@@ -108,16 +171,21 @@ function saveSession(session: CognitoSession | null): void {
 
 export async function signUp(
   email: string,
-  password: string
+  password: string,
+  displayName: string
 ): Promise<{ userConfirmed: boolean }> {
   const client = getClient();
   const cleanEmail = email.trim().toLowerCase();
+  const cleanName = validateDisplayName(displayName);
   const res = await client.send(
     new SignUpCommand({
       ClientId: CLIENT_ID,
       Username: cleanEmail,
       Password: password,
-      UserAttributes: [{ Name: "email", Value: cleanEmail }],
+      UserAttributes: [
+        { Name: "email", Value: cleanEmail },
+        { Name: "name", Value: cleanName },
+      ],
     })
   );
   return { userConfirmed: Boolean(res.UserConfirmed) };
@@ -173,6 +241,7 @@ export async function signIn(
 
   const session: CognitoSession = {
     email: payload.email || cleanEmail,
+    name: payload.name?.trim() || undefined,
     sub: payload.sub || "",
     idToken: auth.IdToken,
     accessToken: auth.AccessToken,
@@ -183,7 +252,9 @@ export async function signIn(
   return session;
 }
 
-export async function refreshSession(): Promise<CognitoSession | null> {
+export async function refreshSession(
+  fallbackName?: string
+): Promise<CognitoSession | null> {
   const current = getStoredSession();
   if (!current?.refreshToken || !isCognitoConfigured()) {
     saveSession(null);
@@ -210,6 +281,7 @@ export async function refreshSession(): Promise<CognitoSession | null> {
     const payload = decodeJwtPayload(auth.IdToken);
     const next: CognitoSession = {
       email: payload.email || current.email,
+      name: payload.name?.trim() || fallbackName?.trim() || current.name,
       sub: payload.sub || current.sub,
       idToken: auth.IdToken,
       accessToken: auth.AccessToken,
@@ -224,6 +296,31 @@ export async function refreshSession(): Promise<CognitoSession | null> {
     saveSession(null);
     return null;
   }
+}
+
+export async function updateDisplayName(
+  displayName: string
+): Promise<CognitoSession> {
+  const cleanName = validateDisplayName(displayName);
+  const current = getStoredSession();
+  if (!current?.accessToken) {
+    throw new Error(
+      "Your current session is missing an access token. Please sign out and sign in again to edit your display name."
+    );
+  }
+  const client = getClient();
+  await client.send(
+    new UpdateUserAttributesCommand({
+      AccessToken: current.accessToken,
+      UserAttributes: [{ Name: "name", Value: cleanName }],
+    })
+  );
+  const refreshed = await refreshSession(cleanName);
+  if (refreshed) return refreshed;
+
+  const updated: CognitoSession = { ...current, name: cleanName };
+  saveSession(updated);
+  return updated;
 }
 
 export async function signOut(): Promise<void> {

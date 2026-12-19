@@ -832,9 +832,11 @@ export const santaApi = {
     return { room: projectBlindRoomView(room), hostId };
   },
 
-  async getMyRooms(): Promise<ProtectedRoomSummary[]> {
+  async getMyRooms(options?: { signal?: AbortSignal }): Promise<ProtectedRoomSummary[]> {
     if (API_BASE) {
-      const res = await remoteFetch<{ rooms: ProtectedRoomSummary[] }>("/my-rooms");
+      const res = await remoteFetch<{ rooms: ProtectedRoomSummary[] }>("/my-rooms", {
+        signal: options?.signal,
+      });
       return res.rooms ?? [];
     }
     const session = getStoredSession();

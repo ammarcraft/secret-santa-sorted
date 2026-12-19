@@ -6,7 +6,7 @@ import { Palette, Snowflake, Volume2, VolumeX, ShieldCheck, Clock, UserLock } fr
 import { useThemeSettings } from "./ThemeProvider";
 import { THEME_ORDER, THEME_PRESETS } from "@/lib/themes";
 import { playFrostChime } from "@/lib/sound";
-import { isCognitoConfigured } from "@/lib/cognito";
+import { getDisplayName, isCognitoConfigured } from "@/lib/cognito";
 import { CognitoAuthModal, useCognitoSession } from "./CognitoAuthModal";
 
 function getNextDec25Countdown(): string {
@@ -194,7 +194,7 @@ export function TopNav({ roomCode = "SANTA-26" }: { roomCode?: string }) {
               }`}
             />
             <span className="truncate">
-              {cognitoSession ? cognitoSession.email : "Organizer Sign-In"}
+              {cognitoSession ? getDisplayName(cognitoSession) : "Organizer Sign-In"}
             </span>
           </button>
         )}

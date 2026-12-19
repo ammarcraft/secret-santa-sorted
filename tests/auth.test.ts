@@ -8,6 +8,13 @@ import {
   HttpError,
   projectBlindRoomView,
 } from "../aws/handlers/lib/dynamo.mjs";
+import {
+  decodeJwtPayload,
+  getDisplayName,
+  getInitialCreateRoomName,
+  validateDisplayName,
+  type CognitoSession,
+} from "../src/lib/cognito";
 
 const mockVerifier = {
   verify: async (token: string) => {
@@ -191,7 +198,56 @@ describe("Optional Cognito Auth & Organizer Ownership", () => {
     expect(parsed.rooms).toHaveLength(1);
     expect(parsed.rooms[0].code).toBe("PROT-1");
 
+    // Empty rooms state returns 200 with []
+    vi.doMock("../aws/handlers/auth.mjs", () => ({
+      requireCognitoUser: async () => ({ sub: "sub_empty", email: "empty@example.com" }),
+    }));
+    vi.resetModules();
+    const { handler: emptyHandler } = await import("../aws/handlers/my-rooms.mjs");
+    const emptyRes = await emptyHandler({
+      headers: { authorization: "Bearer valid-empty" },
+    });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(JSON.parse(emptyRes.body).rooms).toEqual([]);
+
     vi.doUnmock("../aws/handlers/auth.mjs");
     vi.doUnmock("../aws/handlers/lib/dynamo.mjs");
+  });
+
+  it("validates Display Name, decodes JWT name claim, and resolves Create Room default name cleanly", () => {
+    expect(validateDisplayName("  Maya Sharma  ")).toBe("Maya Sharma");
+    expect(() => validateDisplayName("A")).toThrow();
+    expect(() => validateDisplayName("x".repeat(41))).toThrow();
+
+    const payloadJson = Buffer.from(
+      JSON.stringify({ sub: "u1", email: "maya@campus.in", name: "Maya S", exp: 2000000000 })
+    ).toString("base64url");
+    const fakeJwt = `eyJhbGciOiJIUzI1NiJ9.${payloadJson}.sig`;
+    const decoded = decodeJwtPayload(fakeJwt);
+    expect(decoded.name).toBe("Maya S");
+    expect(decoded.email).toBe("maya@campus.in");
+
+    const sessionWithName: CognitoSession = {
+      email: "maya@campus.in",
+      name: "Maya S",
+      sub: "u1",
+      idToken: fakeJwt,
+      accessToken: "acc",
+      refreshToken: "ref",
+      expiresAt: 2000000000000,
+    };
+    const sessionWithoutName: CognitoSession = {
+      ...sessionWithName,
+      name: undefined,
+    };
+
+    expect(getDisplayName(sessionWithName)).toBe("Maya S");
+    expect(getDisplayName(sessionWithoutName)).toBe("maya");
+    expect(getDisplayName(null)).toBe("");
+
+    // Create Room name defaults: Display Name when signed in with name, "" when logged out or unset
+    expect(getInitialCreateRoomName(sessionWithName)).toBe("Maya S");
+    expect(getInitialCreateRoomName(sessionWithoutName)).toBe("");
+    expect(getInitialCreateRoomName(null)).toBe("");
   });
 });
