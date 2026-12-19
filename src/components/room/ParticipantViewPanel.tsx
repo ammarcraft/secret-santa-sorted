@@ -422,8 +422,9 @@ export function ParticipantViewPanel({
       {/* Top Grid: Ice-Break Gift Unwrap Reveal + Gift Progress + Whisper Q&A */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Ice-Break Gift Unwrap Card */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-5">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Gift className="h-4 w-4 text-[var(--accent-hex)]" />
@@ -562,11 +563,12 @@ export function ParticipantViewPanel({
               </div>
             </div>
           ) : null}
+          </div>
         </div>
 
         {/* Anonymous Whisper Q&A */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between space-y-4">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between">
+          <SnowLedgeCap inset={20} />
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -701,8 +703,9 @@ export function ParticipantViewPanel({
       {/* Middle Grid: Vibe Check Mini-Quiz + Platform-Agnostic Wishlist */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Vibe Check Mini-Quiz */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-4">
           <div>
             <h3 className="text-base font-bold text-white">
               Vibe Check Mini-Quiz
@@ -761,11 +764,13 @@ export function ParticipantViewPanel({
               </div>
             ))}
           </div>
+          </div>
         </div>
 
         {/* Platform-Agnostic Wishlist */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-bold text-white">
@@ -878,14 +883,16 @@ export function ParticipantViewPanel({
               </div>
             ))}
           </div>
+          </div>
         </div>
       </div>
 
       {/* Bottom Section: Full-width "Guess Your Santa" above 2-col Support Circle + Leaderboard */}
       <div className="space-y-6">
         {/* Top Row (Full Width): Write 3 Clues + Play Guess Your Santa */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 space-y-5">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <HelpCircle className="h-4 w-4 text-[var(--accent-hex)]" />
@@ -1097,13 +1104,15 @@ export function ParticipantViewPanel({
               </button>
             </div>
           </div>
+          </div>
         </div>
 
         {/* Bottom Row: Support Circle (left) + Group Accuracy Leaderboard (right) */}
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
           {/* Support Circle — Mystery Lifeline */}
-          <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 space-y-4">
-            <SnowLedgeCap inset={16} />
+          <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6">
+            <SnowLedgeCap inset={20} />
+            <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <HeartHandshake className="h-4 w-4 text-rose-400" />
@@ -1244,11 +1253,13 @@ export function ParticipantViewPanel({
                   );
                 })}
             </div>
+            </div>
           </div>
 
           {/* Group Accuracy Leaderboard */}
-          <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 space-y-4">
-            <SnowLedgeCap inset={16} />
+          <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6">
+            <SnowLedgeCap inset={20} />
+            <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy className="h-4 w-4 text-[var(--accent-hex)]" />
@@ -1289,6 +1300,7 @@ export function ParticipantViewPanel({
                 </div>
               </div>
             ))}
+          </div>
           </div>
         </div>
         </div>

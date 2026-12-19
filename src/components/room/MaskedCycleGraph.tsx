@@ -208,7 +208,7 @@ export function MaskedCycleGraph({ room }: { room: BlindRoomView }) {
 
   return (
     <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6">
-      <SnowLedgeCap inset={16} />
+      <SnowLedgeCap inset={20} />
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
         <div>
           <div className="font-mono-code inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[var(--accent-hex)]">

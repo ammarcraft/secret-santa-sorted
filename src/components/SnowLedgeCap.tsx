@@ -84,7 +84,7 @@ export function SnowLedgeCap({ inset = 14 }: { inset?: number }) {
       const grad = ctx.createLinearGradient(0, 2, 0, baseY);
       grad.addColorStop(0, "#ffffff");
       grad.addColorStop(0.65, "#f8fafc");
-      grad.addColorStop(1, "rgba(241, 245, 249, 0.88)");
+      grad.addColorStop(1, "#f1f5f9");
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
@@ -109,7 +109,9 @@ export function SnowLedgeCap({ inset = 14 }: { inset?: number }) {
 
     const syncSize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const nextWidth = canvas.clientWidth;
+      const nextWidth = Math.round(
+        canvas.getBoundingClientRect().width || canvas.clientWidth
+      );
       if (nextWidth < 20) return;
       const prevWasTiny = cssWidth < 20;
       cssWidth = nextWidth;
@@ -129,6 +131,7 @@ export function SnowLedgeCap({ inset = 14 }: { inset?: number }) {
     };
 
     syncSize();
+    const rafSync = requestAnimationFrame(() => syncSize());
     const unregister = registerSnowCap(entry);
 
     let ro: ResizeObserver | null = null;
@@ -137,9 +140,13 @@ export function SnowLedgeCap({ inset = 14 }: { inset?: number }) {
         syncSize();
       });
       ro.observe(canvas);
+      if (canvas.parentElement) {
+        ro.observe(canvas.parentElement);
+      }
     }
 
     return () => {
+      cancelAnimationFrame(rafSync);
       unregister();
       ro?.disconnect();
     };
@@ -152,12 +159,15 @@ export function SnowLedgeCap({ inset = 14 }: { inset?: number }) {
       ref={canvasRef}
       aria-hidden="true"
       style={{
+        display: "block",
         position: "absolute",
-        left: -1,
-        right: -1,
-        bottom: "calc(100% - 1px)",
-        width: "calc(100% + 2px)",
+        left: 0,
+        right: 0,
+        bottom: "calc(100% - 2px)",
+        width: "100%",
         height: CAP_HEIGHT_PX,
+        margin: 0,
+        padding: 0,
         pointerEvents: "none",
         zIndex: 20,
       }}

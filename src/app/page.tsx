@@ -239,7 +239,7 @@ export default function LandingPage() {
                   key={item.label}
                   className="frost-card relative overflow-visible rounded-2xl px-4 py-4"
                 >
-                  <SnowLedgeCap inset={12} />
+                  <SnowLedgeCap inset={14} />
                   <div className="font-mono-code text-[10px] font-semibold tracking-[0.16em] text-[var(--text-secondary)] opacity-80">
                     {item.label}
                   </div>
@@ -257,7 +257,7 @@ export default function LandingPage() {
           {/* Right Column: Floating Frosted Glass Room Card */}
           <section className="lg:col-span-5">
             <div className="frost-card relative overflow-visible rounded-3xl">
-              <SnowLedgeCap inset={16} />
+              <SnowLedgeCap inset={20} />
               {/* Solid Top Status Strip */}
               <div
                 className="flex items-center justify-between rounded-t-[23px] px-5 py-2.5 text-xs font-semibold text-white"

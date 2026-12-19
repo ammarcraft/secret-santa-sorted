@@ -168,7 +168,7 @@ export function BlindOrganizerPanel({
     <div className="space-y-6">
       {/* Top Status & Action Bar */}
       <div className="frost-card relative overflow-visible rounded-3xl">
-        <SnowLedgeCap inset={16} />
+        <SnowLedgeCap inset={20} />
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-t-[23px] px-5 py-2.5 text-xs font-bold text-white"
           style={{ backgroundColor: statusColor }}
@@ -396,8 +396,9 @@ export function BlindOrganizerPanel({
 
       {/* Visual Exclusion Matrix + Non-Leaking Audit Timeline */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7 space-y-4">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-7">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-white">
@@ -637,11 +638,13 @@ export function BlindOrganizerPanel({
               ))}
             </div>
           )}
+          </div>
         </div>
 
         {/* Non-Leaking Audit Timeline + Add Friend */}
-        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5 space-y-4">
-          <SnowLedgeCap inset={16} />
+        <div className="frost-card relative overflow-visible rounded-3xl p-5 sm:p-6 lg:col-span-5">
+          <SnowLedgeCap inset={20} />
+          <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white">
               Blind Audit Timeline
@@ -731,6 +734,7 @@ export function BlindOrganizerPanel({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>
